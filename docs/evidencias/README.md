@@ -36,7 +36,7 @@
 | **2** | Alerta da DLQ recebido no grupo técnico do Telegram | P2 — Mailson | [`02-alerta-dlq-telegram.png`](02-alerta-dlq-telegram.png) | ☑ Entregue |
 | **3** | ChatOps do bot de suporte no Telegram | P2 — Mailson | `03-chatops-telegram.png` | ☐ Pendente (PR #41) |
 | **4** | Pop-up acessível de posto ANP no mapa da rota | P3 — Vitor | [`04-popup-posto-anp.png`](04-popup-posto-anp.png) | ☑ Entregue |
-| **5** | Chat multilíngue com IA (inglês + idioma de outro alfabeto) | P4 — Alisson | `05-chat-multilingue.png` | ☐ Pendente (Issue #13b) |
+| **5** | Chat multilíngue com IA (inglês + idioma de outro alfabeto) | P4 — Alisson | [`05-chat-multilingue.png`](05-chat-multilingue.png) | ☑ Entregue |
 | **6** | Roteiro de viagem recebido por e-mail | P5 — Cássio | [`06-roteiro-recebido.png`](06-roteiro-recebido.png) · [`06-roteiro-recebido.md`](06-roteiro-recebido.md) | ☑ Entregue |
 | **7** | Logs de execução assíncrona com `BackgroundTasks` | P1 — Mateus | `07-logs-backgroundtasks.log` | ☐ Pendente (Issue #20) |
 | **8** *(extra)* | Resposta do workflow de clima (bônus) | P5 — Cássio | `08-clima-resposta.png` | ☐ Opcional (Issue #16) |
@@ -125,15 +125,16 @@
 ### Evidência 5 — Chat multilíngue com IA (inglês + idioma de outro alfabeto)
 
 - **Dono:** Pessoa 4 — Alisson (`@AlissonSena7`)
-- **Status:** ☐ Pendente (será adicionada na Issue #13b — `feat/003-i18n`).
-- **O que mostra:** *(a preencher na entrega da Issue #13b — diálogo no componente `ChatIA` em inglês e em idioma de outro alfabeto, ex.: árabe `ar` com direção `dir="rtl"`, hindi `hi`, russo `ru` ou mandarim `zh-CN`).*
+- **O que mostra:** Diálogo guiado completo no componente `ChatIA` lado a lado em **inglês (`Accept-Language: en`, `dir="ltr"`)** e em **árabe (`Accept-Language: ar`, `العربية`, `dir="rtl"`)**, comprovando o seletor nativo com os 8 idiomas do contrato (`SeletorIdioma`), a tradução da interface do chat (`pt-BR`, `en` e `ar` com layout `dir="rtl"`), a propagação do cabeçalho `Accept-Language` e a preservação sem tradução dos nomes próprios de patrimônios e pratos locais (`Parque Nacional de Sete Cidades`, `Cachoeira do Urubu` e `Maria Isabel`).
 - **Como reproduzir (comando ou passos):**
-  1. Iniciar backend e frontend com `npm run dev` (ou `npx playwright test`).
-  2. Abrir a aba **Chat IA**, selecionar/digitar em inglês (`en`) e em um segundo idioma de outro alfabeto (`ar`, `hi`, `ru` ou `zh-CN`).
-  3. Confirmar resposta no mesmo idioma solicitado e prévia estruturada do roteiro.
-- **Data/hora:** *(a preencher na captura da Issue #13b).*
-- **Arquivo:** `05-chat-multilingue.png` *(pendente em `development`)*.
-- **Observações:** *(indicar `[LOCAL]` caso a captura utilize o fallback stub sem `GEMINI_API_KEY`)*.
+  1. Iniciar a aplicação com `npm run dev` (ou executar a suíte `npm test --workspace @guia/frontend`).
+  2. No cabeçalho do card **Chat IA**, selecionar `English` (`en`) ou `العربية` (`ar`) no `SeletorIdioma`.
+  3. Conduzir as 3 etapas do diálogo (ritmo, acompanhantes e gastronomia) para a rota `Teresina - PI → Piripiri - PI` e verificar o roteiro estruturado final mantendo os nomes próprios locais sem tradução e `dir="rtl"` ativo no árabe.
+- **Data/hora:** `2026-11-29T20:23-03:00` (Issue #13b / `T0005`, branch `feat/003-i18n`).
+- **Arquivo:** [`05-chat-multilingue.png`](05-chat-multilingue.png)
+- **Observações:** `[LOCAL]` Captura gerada no Chromium (Playwright) com respostas controladas do contrato de `POST /api/v1/chat/mensagens` para validar `en` (`dir="ltr"`) e `ar` (`dir="rtl"`) sem depender de cota externa do Gemini.
+
+![Evidência 5 — Chat multilíngue em inglês e árabe RTL](05-chat-multilingue.png)
 
 ---
 
