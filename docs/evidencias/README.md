@@ -35,7 +35,7 @@
 | **1b** | Workflows ativos no n8n — Despacho por e-mail (P5) | P5 — Cássio | [`01b-workflows-p5-n8n.png`](01b-workflows-p5-n8n.png) | ☑ Entregue |
 | **2** | Alerta da DLQ recebido no grupo técnico do Telegram | P2 — Mailson | [`02-alerta-dlq-telegram.png`](02-alerta-dlq-telegram.png) | ☑ Entregue |
 | **3** | ChatOps do bot de suporte no Telegram | P2 — Mailson | `03-chatops-telegram.png` | ☐ Pendente (PR #41) |
-| **4** | Pop-up acessível de posto ANP no mapa da rota | P3 — Vitor | `04-popup-posto-anp.png` | ☐ Pendente (PR #34) |
+| **4** | Pop-up acessível de posto ANP no mapa da rota | P3 — Vitor | [`04-popup-posto-anp.png`](04-popup-posto-anp.png) | ☑ Entregue |
 | **5** | Chat multilíngue com IA (inglês + idioma de outro alfabeto) | P4 — Alisson | `05-chat-multilingue.png` | ☐ Pendente (Issue #13b) |
 | **6** | Roteiro de viagem recebido por e-mail | P5 — Cássio | [`06-roteiro-recebido.png`](06-roteiro-recebido.png) · [`06-roteiro-recebido.md`](06-roteiro-recebido.md) | ☑ Entregue |
 | **7** | Logs de execução assíncrona com `BackgroundTasks` | P1 — Mateus | `07-logs-backgroundtasks.log` | ☐ Pendente (Issue #20) |
@@ -109,12 +109,16 @@
 ### Evidência 4 — Pop-up acessível de posto ANP no mapa
 
 - **Dono:** Pessoa 3 — Vitor (`@vitorlopes-coder`)
-- **Status:** ☐ Pendente (aguardando merge do PR #34 — `feat/003-popup-posto`).
-- **O que mostra:** *(a preencher pelo responsável na seção da Evidência 4 — marcadores de postos da ANP ao longo da rota no mapa e pop-up acessível com dados da ANP).*
-- **Como reproduzir (comando ou passos):** *(a preencher pelo responsável).*
-- **Data/hora:** *(a preencher pelo responsável).*
-- **Arquivo:** `04-popup-posto-anp.png` *(pendente em `development`)*.
-- **Observações:** *(indicar `[LOCAL]` se gerado com `postos_fixture.json`)*.
+- **O que mostra:** Mapa da rota Teresina → Piripiri (BR-343) com camada própria `Postos ANP` e pop-up acessível aberto por clique ou tecla `Enter`, exibindo razão social (`J L CARVALHO DA SILVA LTDA`), CNPJ (`04.661.353/0001-93`), avaliação (`Sem avaliação`), tempo de autorização na ANP (`Autorizado há 12 anos`) e combustíveis (`Diesel S10, Diesel S500, Gasolina comum`), sem dados sensíveis.
+- **Como reproduzir (comando ou passos):**
+  1. Iniciar a aplicação localmente com `npm run dev` (base local de postos ANP em `app/backend/static/data/postos_pi.json` e endpoint `POST /api/v1/postos/ao-longo-da-rota`).
+  2. Planejar a rota Teresina → Piripiri no mapa e clicar (ou focar via `Tab` + `Enter`) em um marcador verde de `Postos ANP`.
+  3. Confirmar abertura somente por clique/Enter (hover e Espaço mantêm fechado) e preservação do pop-up ao atualizar outros dados da viagem.
+- **Data/hora:** `2026-11-29T18:16:33Z` (PR #34, integrado com PR #32 e PR #33).
+- **Arquivo:** [`04-popup-posto-anp.png`](04-popup-posto-anp.png)
+- **Observações:** Base local de postos reais da ANP em Piripiri (`app/backend/static/data/postos_pi.json`).
+
+![Evidência 4 — Pop-up acessível de posto ANP no mapa](04-popup-posto-anp.png)
 
 ---
 
