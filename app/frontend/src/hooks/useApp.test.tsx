@@ -16,7 +16,6 @@ const api = vi.hoisted(() => ({
   encerrarSessao: vi.fn(),
   excluirViagem: vi.fn(),
   verificarSaudeApi: vi.fn(),
-  obterTelemetriaOperacional: vi.fn(),
   atualizarVisitaAtrativo: vi.fn(),
 }));
 
@@ -63,7 +62,6 @@ function response(totalTimeMs: number): PlanTripResponse {
   return {
     viagem,
     metadata: {
-      apiTimeMs: available(400),
       totalTimeMs: available(totalTimeMs),
       requestId: unavailable('missing'),
     },
@@ -77,28 +75,32 @@ describe('useApp telemetry lifecycle', () => {
     api.carregarSessao.mockResolvedValue({ usuario, google_client_id: '', ufs: ['PE'] });
     api.listarViagens.mockResolvedValue({ viagens: [] });
     api.verificarSaudeApi.mockResolvedValue(true);
-    api.obterTelemetriaOperacional.mockResolvedValue({ uptimeSeconds: 2, totalPersistedTrips: 0 });
   });
 
-  it('mantém os dados operacionais vindos da sessão se a consulta adicional falhar', async () => {
-    api.carregarSessao.mockResolvedValue({
-      usuario,
-      google_client_id: '',
-      ufs: ['PE'],
-      operationalTelemetry: { uptimeSeconds: 120, totalPersistedTrips: 7 },
-    });
-    api.obterTelemetriaOperacional.mockRejectedValueOnce(
-      new Error('Telemetria operacional: HTTP 404'),
+  it('não consulta telemetria operacional e expõe só o erro amigável do planejamento', async () => {
+    const original = await vi.importActual<typeof import('../services/api')>('../services/api');
+    api.criarViagem.mockRejectedValueOnce(
+      new original.ApiError('Algo deu errado. Informe o código ao suporte.', 500, {}, 'trace-500'),
     );
     const { result } = renderHook(() => useApp());
-    await waitFor(() =>
-      expect(result.current.operationalTelemetry).toEqual({
-        uptimeSeconds: 120,
-        totalPersistedTrips: 7,
-      }),
-    );
-    await waitFor(() => expect(result.current.operationalError).toContain('HTTP 404'));
-    expect(result.current.apiHealthStatus).toBe('online');
+    await waitFor(() => expect(result.current.initialLoading).toBe(false));
+    expect(result.current).not.toHaveProperty('operationalTelemetry');
+    expect(result.current.planningError).toBeNull();
+
+    await act(async () => {
+      await result.current.submitTrip(form).catch(() => undefined);
+    });
+    expect(result.current.planningError).toEqual({
+      mensagem: 'Algo deu errado ao gerar o roteiro.',
+      traceId: 'trace-500',
+      form,
+    });
+    expect(result.current.data.usuario).toEqual(usuario);
+    expect(result.current.historyStatus).toBe('ready');
+    expect(result.current.isSubmitting).toBe(false);
+
+    act(() => result.current.clearPlanningError());
+    expect(result.current.planningError).toBeNull();
   });
 
   it('usa o tempo restante da sessão recebido do servidor', async () => {

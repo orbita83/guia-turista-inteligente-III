@@ -105,11 +105,11 @@ async def plan_trip(
     local_timer = _LocalProcessingTimer()
     user_id = str(user["id"])
     origin_city = (
-        sanitize_input(form.get("origem_cidade", "")) or form.get("origem_cidade", "")
+        sanitize_input(form.get("origem_cidade", ""))
     ).strip()
     origin_state = form.get("origem_uf", "").strip().upper()
     destination_city = (
-        sanitize_input(form.get("destino_cidade", "")) or form.get("destino_cidade", "")
+        sanitize_input(form.get("destino_cidade", ""))
     ).strip()
     destination_state = form.get("destino_uf", "").strip().upper()
     if not origin_city or not destination_city:

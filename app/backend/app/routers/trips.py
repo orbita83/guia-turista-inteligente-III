@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import re
 import time
 from typing import Any
@@ -37,11 +38,27 @@ from app.services.events import executar_tarefa_com_dlq, resolver_idioma_seguro
 from app.services.gpx import generate_gpx
 from app.services.trips import delete_trip, list_trips, persist_trip, plan_trip
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/roteiros", tags=["roteiros"])
 _locks_guard = asyncio.Lock()
 _active_requests: set[str] = set()
 _recent_requests: dict[str, float] = {}
 _DISCONNECT_MESSAGE = "http.disconnect"
+
+MENSAGEM_FALHA_GENERICA = "Não foi possível concluir. Tente novamente."
+
+
+def _sem_tempos_internos(valor: Any) -> Any:
+    """Remove `duracoes_etapas_ms` (latência interna) de qualquer nível da exportação (#3)."""
+    if isinstance(valor, dict):
+        return {
+            chave: _sem_tempos_internos(item)
+            for chave, item in valor.items()
+            if chave != "duracoes_etapas_ms"
+        }
+    if isinstance(valor, list):
+        return [_sem_tempos_internos(item) for item in valor]
+    return valor
 
 WARNING_TIMEOUT = (
     "O serviço Gemini excedeu o tempo limite da requisição. "
@@ -96,7 +113,8 @@ async def get_my_trips_json(
     storage: Any = Depends(get_storage),  # noqa: B008
 ) -> dict[str, Any]:
     """Expõe os metadados antigos da base, isolando a exportação ao usuário ativo."""
-    return await run_in_threadpool(storage.data_for_user, str(user["id"]), user)
+    dados = await run_in_threadpool(storage.data_for_user, str(user["id"]), user)
+    return _sem_tempos_internos(dados)
 
 
 @router.post(
@@ -174,7 +192,8 @@ async def create_trip(
                     task.cancel()
             await asyncio.gather(planning, disconnect, return_exceptions=True)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.warning("Requisição rejeitada com 422: %s", exc)
+        raise HTTPException(status_code=422, detail=MENSAGEM_FALHA_GENERICA) from exc
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=502,
@@ -240,7 +259,8 @@ async def export_trip_gpx(
     try:
         content = await run_in_threadpool(generate_gpx, trip, alternative)
     except (TypeError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.warning("Requisição rejeitada com 422: %s", exc)
+        raise HTTPException(status_code=422, detail=MENSAGEM_FALHA_GENERICA) from exc
     filename_id = re.sub(r"[^A-Za-z0-9_-]", "-", trip_id)[:80] or "viagem"
     return Response(
         content=content,
@@ -265,7 +285,8 @@ async def update_attraction_visit(
             payload.visitado,
         )
     except UnknownAttractionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        logger.warning("Requisição rejeitada com 422: %s", exc)
+        raise HTTPException(status_code=422, detail=MENSAGEM_FALHA_GENERICA) from exc
     if visited_ids is None:
         raise HTTPException(status_code=404, detail="Roteiro não encontrado.")
     return {
