@@ -127,10 +127,7 @@ describe('App', () => {
           return Response.json({ status: 'ok' });
         }
         if (url.endsWith('/roteiros/planejar')) {
-          return Response.json(
-            { viagem },
-            { headers: { 'X-Process-Time': '420ms', 'X-Request-ID': 'request-1234567890' } },
-          );
+          return Response.json({ viagem }, { headers: { 'X-Request-ID': 'request-1234567890' } });
         }
         if (url.endsWith('/auth/logout') && init?.method === 'POST') {
           loggedIn = false;
@@ -142,8 +139,9 @@ describe('App', () => {
 
     render(<App />);
     await screen.findByRole('heading', { name: 'Planejador de Viagens' });
-    expect(screen.getByRole('region', { name: 'Telemetria & Desempenho' })).toBeInTheDocument();
-    expect(screen.getByText(/dados de desempenho da sua próxima viagem/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Telemetria & Desempenho' }),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('complementary', { name: 'Painéis da viagem' })).toBeInTheDocument();
     expect(document.querySelector('.planning-layout')).toHaveClass('planning-layout-with-sidebar');
 
@@ -156,20 +154,16 @@ describe('App', () => {
     await user.type(screen.getByLabelText('Preço por litro'), '6.10');
     await user.click(screen.getByRole('button', { name: /Planejar viagem/i }));
 
-    expect(
-      await screen.findByRole('region', { name: 'Telemetria & Desempenho' }),
-    ).toBeInTheDocument();
-    expect(await screen.findByText('ONLINE')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Guia do Viajante/i })).toBeInTheDocument();
     const planner = screen.getByRole('region', { name: 'Planejamento da viagem' });
     const telemetryAside = screen.getByRole('complementary', { name: 'Painéis da viagem' });
     const planningLayout = document.querySelector('.planning-layout');
     expect(planningLayout).toHaveClass('planning-layout-with-sidebar');
     expect(planningLayout?.firstElementChild).toBe(planner);
     expect(planningLayout?.lastElementChild).toBe(telemetryAside);
-    expect(telemetryAside.firstElementChild).toHaveClass('telemetry-panel');
-    expect(telemetryAside.lastElementChild).toHaveClass('history-panel');
-    expect(await screen.findByText(/Sessão do usuário & conexão/)).toBeInTheDocument();
-    expect(screen.getByText('Degradado')).toBeInTheDocument();
+    expect(telemetryAside.firstElementChild).toHaveClass('history-panel');
+    expect(telemetryAside.querySelector('.telemetry-panel')).toBeNull();
+    expect(screen.queryByText(/X-Process-Time|latência|uptime/i)).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: /Guia do Viajante/i })).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: /Pontos Turísticos & Atrativos/i }),

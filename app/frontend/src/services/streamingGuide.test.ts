@@ -141,7 +141,6 @@ describe('streamingGuide service', () => {
           headers: {
             'Content-Type': 'text/event-stream',
             'X-Request-ID': 'req-abc',
-            'X-Process-Time': '0.045',
           },
           status: 200,
         },

@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import {
   ApiContractError,
+  ApiError,
   atualizarVisitaAtrativo,
   criarViagem,
   listarViagens,
   parseTrip,
   verificarSaudeApi,
-  obterTelemetriaOperacional,
   carregarSessao,
   baixarGpxViagem,
 } from './api';
@@ -54,64 +54,57 @@ describe('download GPX protegido por sessão', () => {
   });
 });
 
-describe('telemetria operacional', () => {
+describe('sessão sem telemetria interna (#3)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('lê o uptime e a contagem retornados pela API com sessão', async () => {
+  it('devolve a sessão sem consultar nem expor métricas operacionais', async () => {
     const fetchMock = vi.fn(async () =>
-      Response.json({ uptime_seconds: 65.2, total_roteiros_persistidos: 3 }),
+      Response.json({
+        usuario: { id: 'visitor-1', nome: 'Visitante', tipo: 'visitante' },
+        google_client_id: '',
+        ufs: ['PE'],
+      }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    await expect(obterTelemetriaOperacional()).resolves.toEqual({
-      uptimeSeconds: 65.2,
-      totalPersistedTrips: 3,
-    });
-    expect(fetchMock).toHaveBeenCalledWith(
+    const session = await carregarSessao();
+    expect(session.usuario?.id).toBe('visitor-1');
+    expect(session).not.toHaveProperty('operationalTelemetry');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalledWith(
       expect.stringMatching(/\/operacao\/telemetria$/),
-      expect.objectContaining({ credentials: 'include' }),
+      expect.anything(),
     );
-  });
-
-  it('rejeita respostas inválidas em vez de inventar métricas', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => Response.json({ uptime_seconds: -1, total_roteiros_persistidos: '42' })),
-    );
-    await expect(obterTelemetriaOperacional()).rejects.toBeInstanceOf(ApiContractError);
   });
 });
 
-describe('métricas vindas do bootstrap de sessão', () => {
+describe('código de rastreio nos erros (#3)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('interpreta os indicadores da mesma resposta que autentica o usuário', async () => {
+  it('lê o trace_id do corpo 500 do handler global', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
-        Response.json({
-          usuario: { id: 'visitor-1', nome: 'Visitante', tipo: 'visitante' },
-          google_client_id: '',
-          ufs: ['PE'],
-          telemetria_operacional: { uptime_seconds: 101.25, total_roteiros_persistidos: 0 },
-        }),
+        Response.json(
+          { detail: 'Algo deu errado. Informe o código ao suporte.', trace_id: 'abc123def456' },
+          { status: 500, headers: { 'X-Request-ID': 'outro-id' } },
+        ),
       ),
     );
-    const session = await carregarSessao();
-    expect(session.operationalTelemetry).toEqual({ uptimeSeconds: 101.25, totalPersistedTrips: 0 });
+    const error = await carregarSessao().catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(500);
+    expect((error as ApiError).traceId).toBe('abc123def456');
   });
 
-  it('não inventa métricas quando uma sessão antiga não fornece o contrato', async () => {
+  it('usa o X-Request-ID quando o corpo não traz trace_id', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        Response.json({
-          usuario: { id: 'visitor-1', nome: 'Visitante', tipo: 'visitante' },
-          google_client_id: '',
-          ufs: ['PE'],
-        }),
+      vi.fn(
+        async () => new Response('falha', { status: 502, headers: { 'X-Request-ID': 'req-777' } }),
       ),
     );
-    expect((await carregarSessao()).operationalTelemetry).toBeUndefined();
+    const error = await carregarSessao().catch((reason: unknown) => reason);
+    expect((error as ApiError).traceId).toBe('req-777');
   });
 });
 
@@ -356,7 +349,6 @@ describe('criarViagem telemetry metadata', () => {
             status: 200,
             headers: {
               'Content-Type': 'application/json',
-              'X-Process-Time': '245.25ms',
               'X-Request-ID': ' request-abc-123 ',
             },
           }),
@@ -365,28 +357,10 @@ describe('criarViagem telemetry metadata', () => {
 
     const result = await criarViagem(form);
 
-    expect(result.metadata.apiTimeMs).toEqual({ available: true, value: 245.25 });
+    expect(result.metadata).not.toHaveProperty('apiTimeMs');
     expect(result.metadata.totalTimeMs).toEqual({ available: true, value: 255.5 });
     expect(result.metadata.requestId).toEqual({ available: true, value: 'request-abc-123' });
   });
-
-  it.each([null, '', '12', '-1ms', 'Infinityms', '12ms extra'])(
-    'marks an absent or malformed process time as unavailable: %s',
-    async (header) => {
-      vi.spyOn(performance, 'now').mockReturnValueOnce(10).mockReturnValueOnce(20);
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () => {
-          const headers = new Headers({ 'Content-Type': 'application/json' });
-          if (header !== null) headers.set('X-Process-Time', header);
-          return new Response(JSON.stringify({ viagem: trip }), { status: 200, headers });
-        }),
-      );
-
-      const result = await criarViagem(form);
-      expect(result.metadata.apiTimeMs.available).toBe(false);
-    },
-  );
 
   it('preserves the existing HTTP error and status', async () => {
     vi.spyOn(performance, 'now').mockReturnValueOnce(10).mockReturnValueOnce(20);

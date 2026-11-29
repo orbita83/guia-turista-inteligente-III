@@ -109,7 +109,7 @@ def test_excecao_nao_tratada_retorna_500_minimo_cabecalhos_e_evento_sem_pii(
     assert corpo["detail"] == "Algo deu errado. Informe o código ao suporte."
     assert corpo["trace_id"] == "trace-custom-12345"
     assert resposta.headers["X-Request-ID"] == "trace-custom-12345"
-    assert resposta.headers["X-Process-Time"].endswith("ms")
+    assert "X-Process-Time" not in resposta.headers
     assert resposta.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
 
     assert rota_n8n.call_count == 1
