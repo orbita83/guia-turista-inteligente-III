@@ -1,6 +1,7 @@
 /** Cliente HTTP do chat com IA — implementado por P4 na issue #12 (T0016). */
 
 import { API_BASE_URL } from '../config';
+import { IDIOMA_STORAGE_KEY, isIdiomaSuportado, obterIdiomaAtual } from '../hooks/useIdioma';
 import type {
   Itinerary,
   ItineraryActivity,
@@ -563,7 +564,22 @@ export function detectarIdiomaMensagem(messages: MensagemChat[]): IdiomaChat {
       return detectado;
     }
   }
-  return 'pt-BR';
+  return obterIdiomaAtual();
+}
+
+function resolverIdiomaEfetivoChat(messages: MensagemChat[]): IdiomaChat {
+  const detectado = detectarIdiomaMensagem(messages);
+  if (typeof window !== 'undefined') {
+    try {
+      const salvo = window.localStorage.getItem(IDIOMA_STORAGE_KEY);
+      if (isIdiomaSuportado(salvo) && salvo !== 'pt-BR' && detectado === 'pt-BR') {
+        return salvo;
+      }
+    } catch {
+      // Ignora erro de leitura do localStorage.
+    }
+  }
+  return detectado;
 }
 
 /**
@@ -649,12 +665,13 @@ export async function enviarMensagem(
   destination: string,
   signal?: AbortSignal,
 ): Promise<RespostaChat> {
-  const idiomaDetectado = detectarIdiomaMensagem(messages);
+  const idiomaDetectado = resolverIdiomaEfetivoChat(messages);
   const body = JSON.stringify({ messages, origin, destination });
-  const headers = requestHeaders({ method: 'POST', body });
-  if (!headers.has('Accept-Language')) {
-    headers.set('Accept-Language', idiomaDetectado);
-  }
+  const headers = requestHeaders({
+    method: 'POST',
+    body,
+    headers: { 'Accept-Language': idiomaDetectado },
+  });
   const init: RequestInit = {
     method: 'POST',
     body,

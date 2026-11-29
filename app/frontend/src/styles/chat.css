@@ -12,10 +12,35 @@
 
 .chat-ia-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 1rem;
   margin-bottom: 1rem;
+}
+
+.chat-ia-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.65rem;
+}
+
+.chat-ia-language-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 145px;
+}
+
+.chat-ia-language-label {
+  font-size: 0.78rem;
+}
+
+.chat-ia-language-select {
+  padding: 0.45rem 0.65rem;
+  font-size: 0.88rem;
+  cursor: pointer;
 }
 
 .chat-ia-title {

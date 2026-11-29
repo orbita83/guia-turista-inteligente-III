@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '../config';
+import { obterIdiomaAtual } from '../hooks/useIdioma';
 import type {
   AvailableValue,
   PlanningResponseMetadata,
@@ -278,6 +279,9 @@ function parsePlanTripResponse(value: unknown): Omit<PlanTripResponse, 'metadata
 export function requestHeaders(init?: RequestInit): Headers {
   const headers = new Headers(init?.headers);
   headers.set('Accept', 'application/json');
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', obterIdiomaAtual());
+  }
   if (init?.body) headers.set('Content-Type', 'application/json');
   return headers;
 }
