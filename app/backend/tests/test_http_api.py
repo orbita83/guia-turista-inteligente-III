@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator, MutableMapping
+from time import perf_counter
 from typing import Any
 
 import httpx
@@ -493,6 +494,7 @@ def test_planning_endpoint_meets_mocked_latency_target_with_concurrent_stages(
     )
     client.post("/api/v1/auth/visitor")
 
+    inicio = perf_counter()
     response = client.post(
         "/api/v1/roteiros/planejar",
         json={
@@ -502,13 +504,17 @@ def test_planning_endpoint_meets_mocked_latency_target_with_concurrent_stages(
             "destino_uf": "BA",
         },
     )
+    latencia = perf_counter() - inicio
 
     assert response.status_code == 200
-    assert float(response.headers["X-Process-Time"].removesuffix("ms")) < 1000
-    durations = response.json()["viagem"]["telemetria"]["duracoes_etapas_ms"]
-    assert 0 <= durations["processamento_interno_ms"] < durations["total_servicos_ms"]
+    # Etapas de 0,3 s em paralelo: sequencial levaria > 1 s.
+    assert latencia < 1.0
+    assert "X-Process-Time" not in response.headers
+    telemetria = response.json()["viagem"]["telemetria"]
+    assert "duracoes_etapas_ms" not in telemetria
+    assert "provedores" in telemetria
     saved = client.get("/api/v1/roteiros/minhas-viagens").json()["viagens"][0]
-    assert saved["telemetria"]["duracoes_etapas_ms"] == durations
+    assert "duracoes_etapas_ms" not in saved["telemetria"]
     percurso = response.json()["viagem"]["percurso"]
     assert percurso.pop("altimetria")["sucesso"] is False
     assert percurso == {
@@ -774,34 +780,26 @@ def test_operational_endpoints_and_request_headers(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
     assert response.headers["X-Request-ID"] == "request-test-1"
-    assert response.headers["X-Process-Time"].endswith("ms")
+    assert "X-Process-Time" not in response.headers
 
     assert client.get("/readyz").json() == {"status": "ready"}
 
 
-def test_operational_telemetry_requires_session_and_returns_real_numbers(
-    client: TestClient,
-) -> None:
-    unauthorized = client.get("/api/v1/operacao/telemetria")
-    assert unauthorized.status_code == 401
+def test_operational_telemetry_is_no_longer_public(client: TestClient) -> None:
+    assert client.get("/api/v1/operacao/telemetria").status_code == 404
 
     assert client.post("/api/v1/auth/visitor").status_code == 200
     response = client.get("/api/v1/operacao/telemetria")
-    assert response.status_code == 200
-    payload = response.json()
-    assert isinstance(payload["uptime_seconds"], (int, float))
-    assert payload["uptime_seconds"] >= 0
-    assert isinstance(payload["total_roteiros_persistidos"], int)
-    assert payload["total_roteiros_persistidos"] >= 0
-    assert payload["requisicoes_http_ativas"] >= 1
+    assert response.status_code == 404
+    assert "uptime" not in response.text
 
 
-def test_session_includes_operational_metrics_for_authenticated_visitor(
+def test_session_does_not_expose_operational_metrics(
     client: TestClient, storage: TripStorage
 ) -> None:
     no_session = client.get("/api/v1/auth/session")
     assert no_session.status_code == 200
-    assert no_session.json()["telemetria_operacional"] is None
+    assert "telemetria_operacional" not in no_session.json()
 
     storage.add_for_user(
         "persisted-google-user",
@@ -811,13 +809,10 @@ def test_session_includes_operational_metrics_for_authenticated_visitor(
     assert client.post("/api/v1/auth/visitor").status_code == 200
     session = client.get("/api/v1/auth/session")
     assert session.status_code == 200
-    metrics = session.json()["telemetria_operacional"]
-    assert isinstance(metrics["uptime_seconds"], (int, float))
-    assert metrics["uptime_seconds"] >= 0
-    assert metrics["total_roteiros_persistidos"] == 1
-    operational = client.get("/api/v1/operacao/telemetria")
-    assert operational.status_code == 200
-    assert operational.json()["total_roteiros_persistidos"] == 1
+    corpo = session.json()
+    assert "telemetria_operacional" not in corpo
+    assert "uptime" not in session.text
+    assert "total_roteiros_persistidos" not in session.text
 
 
 def test_global_counter_is_read_only_and_excludes_temporary_trips(tmp_path) -> None:

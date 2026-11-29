@@ -9,7 +9,6 @@ import {
   excluirViagem,
   listarViagens,
   verificarSaudeApi,
-  obterTelemetriaOperacional,
   type SessionResponse,
 } from '../services/api';
 import { obterCoordenadasNavegador, obterSugestoesDestino } from '../services/geolocation';
@@ -35,6 +34,22 @@ import { useConnectivity } from './useConnectivity';
 import { useAuth } from './useAuth';
 import { useToasts } from './useToasts';
 import { useTripSelection } from './useTripSelection';
+
+export interface ErroPlanejamento {
+  mensagem: string;
+  traceId?: string;
+  /** Dados do formulário para "Tentar novamente". */
+  form: RoteiroFormData;
+}
+
+function erroPlanejamento(error: unknown, form: RoteiroFormData): ErroPlanejamento {
+  const traceId = error instanceof ApiError ? error.traceId : undefined;
+  const mensagem =
+    error instanceof ApiError && error.status >= 500
+      ? 'Algo deu errado ao gerar o roteiro.'
+      : 'Não foi possível gerar o roteiro agora. Verifique a conexão e tente novamente.';
+  return traceId ? { mensagem, traceId, form } : { mensagem, form };
+}
 
 interface AppData extends SessionResponse {
   viagens: Viagem[];
@@ -161,11 +176,7 @@ export function useViagem() {
   const [persistenceById, setPersistenceById] = useState<Record<string, PersistenceStatus>>({});
   const { toasts, addToast, dismissToast } = useToasts();
   const [telemetryState, setTelemetryState] = useState<TelemetryPanelState>({ kind: 'hidden' });
-  const [operationalTelemetry, setOperationalTelemetry] = useState<{
-    uptimeSeconds: number;
-    totalPersistedTrips: number;
-  } | null>(null);
-  const [operationalError, setOperationalError] = useState<string | null>(null);
+  const [planningError, setPlanningError] = useState<ErroPlanejamento | null>(null);
   const [apiHealthStatus, setApiHealthStatus] = useState<'checking' | 'online' | 'unavailable'>(
     'checking',
   );
@@ -209,8 +220,6 @@ export function useViagem() {
         viagens: [],
       };
       setData(base);
-      setOperationalTelemetry(session.operationalTelemetry ?? null);
-      setOperationalError(null);
       setPersistenceById({});
       persistenceRef.current = {};
 
@@ -270,29 +279,10 @@ export function useViagem() {
   useEffect(() => {
     if (!data.usuario?.id) {
       setApiHealthStatus('checking');
-      setOperationalTelemetry(null);
-      setOperationalError(null);
       return;
     }
     const controller = new AbortController();
     setApiHealthStatus('checking');
-    setOperationalError(null);
-    obterTelemetriaOperacional(controller.signal)
-      .then((metrics) => {
-        if (!controller.signal.aborted) {
-          setOperationalTelemetry(metrics);
-          setOperationalError(null);
-        }
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        const code = error instanceof Error ? error.message.match(/HTTP (\d{3})/)?.[1] : undefined;
-        setOperationalError(
-          code
-            ? `Não foi possível atualizar a telemetria operacional (HTTP ${code}).`
-            : 'Não foi possível atualizar a telemetria operacional. Confira o console e a aba Rede.',
-        );
-      });
     verificarSaudeApi(controller.signal)
       .then((healthy) => {
         if (!controller.signal.aborted) setApiHealthStatus(healthy ? 'online' : 'unavailable');
@@ -456,6 +446,7 @@ export function useViagem() {
               : undefined;
         return { kind: 'loading', attemptId, route, previous };
       });
+      setPlanningError(null);
       setPendingRoute({ origem: route.origin, destino: route.destination });
       setIsSubmitting(true);
       try {
@@ -470,7 +461,6 @@ export function useViagem() {
           route,
           ...result.metadata,
           providers: providerDiagnostics(result.viagem),
-          etapas: result.viagem.telemetria?.duracoes_etapas_ms,
           session: sessionSummary(usuario, data.viagens.length + 1, {
             sessionStartedAt: data.session_started_at,
             sessionDurationMs: data.session_duration_ms,
@@ -479,17 +469,6 @@ export function useViagem() {
           connectivity,
         };
         setTelemetryState({ kind: 'settled', snapshot });
-        void obterTelemetriaOperacional()
-          .then((metrics) => {
-            if (generation === sessionGeneration.current && mountedRef.current)
-              setOperationalTelemetry(metrics);
-          })
-          .catch(() => {
-            if (generation === sessionGeneration.current && mountedRef.current)
-              setOperationalError(
-                'Falha ao atualizar os indicadores operacionais após o planejamento.',
-              );
-          });
         setActiveTrip(result.viagem);
         setActiveTripForm(form);
         formByTripId.current[result.viagem.id] = form;
@@ -512,7 +491,8 @@ export function useViagem() {
         } else if (error instanceof ApiError && error.status === 409) {
           addToast(error.message, 'info');
         } else {
-          addToast('Falha de conexão ao gerar o roteiro. Tente novamente.');
+          // Só o bloco do planejamento mostra o erro; formulário e histórico seguem usáveis (#3).
+          setPlanningError(erroPlanejamento(error, form));
         }
         throw new Error('Falha ao gerar roteiro.');
       } finally {
@@ -535,6 +515,8 @@ export function useViagem() {
       updatePersistence,
     ],
   );
+
+  const clearPlanningError = useCallback(() => setPlanningError(null), []);
 
   const cancelTrip = useCallback(() => {
     if (!planningController.current) return;
@@ -575,17 +557,6 @@ export function useViagem() {
           return remaining;
         });
         addToast('Roteiro excluído.', 'sucesso');
-        void obterTelemetriaOperacional()
-          .then((metrics) => {
-            if (generation === sessionGeneration.current && mountedRef.current)
-              setOperationalTelemetry(metrics);
-          })
-          .catch(() => {
-            if (generation === sessionGeneration.current && mountedRef.current)
-              setOperationalError(
-                'Falha ao atualizar os indicadores operacionais após a exclusão.',
-              );
-          });
       } catch {
         if (generation === sessionGeneration.current) {
           addToast('Não foi possível excluir o roteiro. Tente novamente.');
@@ -822,8 +793,8 @@ export function useViagem() {
     persistenceById,
     telemetryState,
     apiHealthStatus,
-    operationalTelemetry,
-    operationalError,
+    planningError,
+    clearPlanningError,
     sugestoes,
     suggestionStatus,
     visitasPorViagem,

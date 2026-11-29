@@ -22,15 +22,12 @@ from prometheus_client import (
     generate_latest,
 )
 from starlette.background import BackgroundTask
-from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.core.config import get_settings
-from app.core.dependencies import get_current_user
-from app.core.operational import operational_snapshot
 from app.core.storage import TripStorage
 from app.routers import auth, chat, despacho, postos, streaming, suporte, trips
 from app.routers.suporte import exigir_chave_suporte
@@ -192,7 +189,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Request-ID"],
-    expose_headers=["X-Process-Time", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
 app.include_router(auth.router)
 app.include_router(trips.router)
@@ -256,18 +253,13 @@ class RequestObservabilityMiddleware:
             nonlocal status_code
             if message["type"] == "http.response.start":
                 status_code = message["status"]
-                elapsed = perf_counter() - started_at
+                # Latência fica só nas métricas internas; X-Process-Time não é publicado (#3).
                 headers = [
                     (name, value)
                     for name, value in message.get("headers", [])
                     if name.lower() not in {b"x-process-time", b"x-request-id"}
                 ]
-                headers.extend(
-                    (
-                        (b"x-process-time", f"{elapsed * 1000:.3f}ms".encode()),
-                        (b"x-request-id", request_id.encode("ascii")),
-                    )
-                )
+                headers.append((b"x-request-id", request_id.encode("ascii")))
                 message = {**message, "headers": headers}
                 record_metrics()
             await send(message)
@@ -286,12 +278,6 @@ app.add_middleware(RequestObservabilityMiddleware)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Converte exceções não tratadas em resposta pública mínima e envia alerta à DLQ."""
     trace_id = getattr(request.state, "request_id", None) or _request_id(request.scope)
-    started_at = getattr(request.state, "request_started_at", None)
-    elapsed = (
-        max(0.0, perf_counter() - started_at)
-        if isinstance(started_at, float)
-        else 0.0
-    )
     route = _route_template(request.scope)
     language = resolver_idioma_seguro(request.headers.get("accept-language"))
 
@@ -313,17 +299,12 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         is_test=False,
     )
 
-    response_headers: dict[str, str] = {
-        "X-Request-ID": trace_id,
-        "X-Process-Time": f"{elapsed * 1000:.3f}ms",
-    }
+    response_headers: dict[str, str] = {"X-Request-ID": trace_id}
     origin = request.headers.get("origin")
     if origin and origin in get_settings().allowed_origins:
         response_headers["Access-Control-Allow-Origin"] = origin
         response_headers["Access-Control-Allow-Credentials"] = "true"
-        response_headers["Access-Control-Expose-Headers"] = (
-            "X-Process-Time, X-Request-ID"
-        )
+        response_headers["Access-Control-Expose-Headers"] = "X-Request-ID"
         response_headers["Vary"] = "Origin"
 
     return JSONResponse(
@@ -351,23 +332,6 @@ async def readyz(request: Request) -> JSONResponse:
     if client is None or client.is_closed or storage is None or not isinstance(breakers, dict):
         return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ready"})
-
-
-@app.get("/api/v1/operacao/telemetria", tags=["operação"])
-async def operational_telemetry(
-    request: Request,
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
-) -> dict[str, Any]:
-    """Métricas operacionais: uptime deste processo e roteiros persistidos globalmente.
-
-    Roteiros voláteis de visitantes não entram no contador.
-    """
-    return await run_in_threadpool(
-        operational_snapshot,
-        request.app.state.trip_storage,
-        request.app.state.started_at,
-        active_http_requests=_current_active_http_requests(),
-    )
 
 
 @app.get(
