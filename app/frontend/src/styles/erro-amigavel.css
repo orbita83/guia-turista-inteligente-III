@@ -1,0 +1,35 @@
+/* Mensagem de erro amigável com código de rastreio (issue #3). */
+.erro-amigavel {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--error-border);
+  border-radius: 0.75rem;
+  background: var(--error-surface);
+  color: var(--text-main);
+}
+
+.erro-amigavel-mensagem {
+  margin: 0;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.erro-amigavel-codigo {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.erro-amigavel-codigo code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  padding: 0.05rem 0.3rem;
+  border-radius: 0.25rem;
+  background: var(--bg-card);
+}
+
+.erro-amigavel-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

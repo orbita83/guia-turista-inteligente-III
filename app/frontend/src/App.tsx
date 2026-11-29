@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
   ChatIA,
+  ErroAmigavel,
   HistoricoViagens,
   LoginCard,
   MapaRota,
   RoteiroForm,
   RoteiroResult,
-  TelemetriaCard,
   ToastContainer,
   TripNavigationTabs,
 } from './components';
@@ -38,16 +38,12 @@ export function App() {
     historyStatus,
     historyError,
     persistenceById,
-    telemetryState,
-    apiHealthStatus,
-    operationalTelemetry,
-    operationalError,
+    planningError,
+    clearPlanningError,
     sugestoes,
     suggestionStatus,
     visitasPorViagem,
     visitPersistenceByTrip,
-    connectivity,
-    copyTelemetryRequestId,
     dismissToast,
     loginWithGoogle,
     loginAsVisitor,
@@ -106,6 +102,18 @@ export function App() {
                   onSubmit={submitTrip}
                   onCancel={cancelTrip}
                 />
+
+                {planningError && (
+                  <ErroAmigavel
+                    mensagem={planningError.mensagem}
+                    traceId={planningError.traceId}
+                    onTentarNovamente={() => {
+                      const form = planningError.form;
+                      clearPlanningError();
+                      void submitTrip(form).catch(() => undefined);
+                    }}
+                  />
+                )}
 
                 <ChatIA />
 
@@ -183,14 +191,6 @@ export function App() {
                 ) : null}
               </section>
               <aside className="planning-aside" aria-label="Painéis da viagem">
-                <TelemetriaCard
-                  state={telemetryState}
-                  apiHealthStatus={apiHealthStatus}
-                  operationalTelemetry={operationalTelemetry}
-                  operationalError={operationalError}
-                  connectivity={connectivity}
-                  onCopyRequestId={copyTelemetryRequestId}
-                />
                 <HistoricoViagens
                   viagens={data.viagens}
                   status={historyStatus}

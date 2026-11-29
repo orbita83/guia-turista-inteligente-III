@@ -269,7 +269,6 @@ export type AvailableValue<T> =
   | { available: false; reason: UnavailableReason };
 
 export interface PlanningResponseMetadata {
-  apiTimeMs: AvailableValue<number>;
   totalTimeMs: AvailableValue<number>;
   requestId: AvailableValue<string>;
 }
@@ -316,11 +315,9 @@ export interface TelemetrySnapshot {
   sessionIdentityId: string;
   recordedAt: string;
   route: RouteSummary;
-  apiTimeMs: AvailableValue<number>;
   totalTimeMs: AvailableValue<number>;
   requestId: AvailableValue<string>;
   providers: ProviderDiagnostic[];
-  etapas?: TelemetriaViagem['duracoes_etapas_ms'];
   session: SessionSummary;
   service: ServiceCondition;
   connectivity: ConnectivityCondition;
