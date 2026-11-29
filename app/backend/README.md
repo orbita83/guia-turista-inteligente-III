@@ -51,3 +51,26 @@ chegaram ao provedor por ausência de coordenadas ou chave, ou por circuito aber
 As durações das etapas incluem esse tratamento local e não representam, por si
 sós, o tempo de uma chamada de rede; operações paralelas não devem ser somadas.
 
+
+## Túnel
+
+O n8n (ChatOps) chama o backend por uma URL pública. O túnel só deixa passar
+`/healthz` e `/api/v1/suporte/*`; `/metrics`, `/circuits`, `/docs`,
+`/openapi.json`, `/api/v1/operacao/*` e as demais rotas recebem `404` do próprio
+túnel. Subir (Cloudflare Tunnel nomeado, URL estável), com o backend já rodando
+em `localhost:8001`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/tunel.ps1 -Hostname <hostname-do-tunel> -TunnelName guia-turista
+```
+
+Alternativa com ngrok e domínio reservado: `-Provedor ngrok`. O script não lê nem
+grava segredos; a configuração é gerada em `~/.guia-turista-tunel/`. A URL
+resultante é o `BACKEND_BASE_URL` do n8n e é repassada a P2 por canal privado.
+
+Defesa extra no app, independente do túnel:
+
+- com `APP_ENV=production` ou `staging`, `/docs`, `/redoc` e `/openapi.json`
+  retornam `404` (em `local` continuam disponíveis);
+- `/circuits` exige `X-Support-Key`, como o router `/api/v1/suporte`;
+- `/metrics` fica sem chave para não quebrar scrapers e é protegido só pelo túnel.

@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from typing import Any
+
 import httpx
 import pytest
 from fastapi import FastAPI, Request
@@ -5,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import main
 from app.core.circuit_breaker import CircuitState
+from app.core.config import get_settings
 from app.main import app
 
 
@@ -30,12 +34,84 @@ def test_lifespan_creates_circuit_breakers() -> None:
         assert all(b.state == CircuitState.CLOSED for b in breakers.values())
 
 
-def test_circuits_endpoint_reports_state() -> None:
+CHAVE_SUPORTE_TESTE = "sup_chave_teste_circuits_32_caracteres_ok"
+
+
+@pytest.fixture
+def chave_suporte(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    get_settings.cache_clear()
+    monkeypatch.setenv("SUPPORT_API_KEY", CHAVE_SUPORTE_TESTE)
+    yield CHAVE_SUPORTE_TESTE
+    get_settings.cache_clear()
+
+
+def test_circuits_endpoint_reports_state(chave_suporte: str) -> None:
     with TestClient(app) as client:
-        body = client.get("/circuits").json()
+        response = client.get("/circuits", headers={"X-Support-Key": chave_suporte})
+    assert response.status_code == 200
+    body = response.json()
     names = {item["name"] for item in body["circuit_breakers"]}
     assert names == {"weather", "guide"}
     assert all(item["state"] == "closed" for item in body["circuit_breakers"])
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Support-Key": "chave-errada"},
+        {"X-Support-Key": "çhave-não-ascii".encode()},
+    ],
+)
+def test_circuits_exige_chave_de_suporte(
+    chave_suporte: str, headers: dict[str, Any]
+) -> None:
+    with TestClient(app) as client:
+        response = client.get("/circuits", headers=headers)
+    assert response.status_code == 401
+    assert "circuit_breakers" not in response.text
+
+
+def test_circuits_sem_chave_configurada_responde_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    get_settings.cache_clear()
+    monkeypatch.setenv("SUPPORT_API_KEY", "")
+    try:
+        with TestClient(app) as client:
+            response = client.get("/circuits", headers={"X-Support-Key": ""})
+    finally:
+        get_settings.cache_clear()
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize("app_env", ["production", "staging"])
+def test_documentacao_desligada_fora_do_local(app_env: str) -> None:
+    config = main.documentacao_api_config(app_env)
+    assert config == {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+    app_isolado = FastAPI(**config)  # type: ignore[arg-type]
+
+    @app_isolado.get("/healthz")
+    async def _healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    with TestClient(app_isolado) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+        assert client.get("/healthz").status_code == 200
+
+
+def test_documentacao_mantida_no_local() -> None:
+    assert main.documentacao_api_config("local") == {
+        "docs_url": "/docs",
+        "redoc_url": "/redoc",
+        "openapi_url": "/openapi.json",
+    }
+    with TestClient(app) as client:
+        assert client.get("/docs").status_code == 200
+        assert client.get("/openapi.json").status_code == 200
 
 
 def test_metrics_endpoint_exposes_requests_and_breakers() -> None:

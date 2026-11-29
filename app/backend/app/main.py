@@ -10,7 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import (
@@ -30,6 +30,7 @@ from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.core.config import get_settings
 from app.core.storage import TripStorage
 from app.routers import auth, chat, despacho, postos, streaming, suporte, trips
+from app.routers.suporte import exigir_chave_suporte
 from app.services.events import (
     construir_evento_dlq,
     publicar_evento,
@@ -150,12 +151,26 @@ OPENAPI_TAGS = [
     {"name": "despacho", "description": "Despacho multicanal de roteiros em /api/v1/despacho (spec 003)."},
 ]
 
+AMBIENTES_SEM_DOCUMENTACAO = frozenset({"production", "staging"})
+
+
+def documentacao_api_config(app_env: str) -> dict[str, str | None]:
+    """Desliga /docs, /redoc e /openapi.json fora do ambiente local (defesa além do túnel)."""
+    if app_env in AMBIENTES_SEM_DOCUMENTACAO:
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
+
+
 settings = get_settings()
+_documentacao = documentacao_api_config(settings.app_env)
 app = FastAPI(
     title="Guia do Turista Inteligente API",
     version="1.0.0",
     lifespan=lifespan,
     openapi_tags=OPENAPI_TAGS,
+    docs_url=_documentacao["docs_url"],
+    redoc_url=_documentacao["redoc_url"],
+    openapi_url=_documentacao["openapi_url"],
 )
 app.state.http_requests_counter = HTTP_REQUESTS
 app.state.http_latency_histogram = HTTP_LATENCY
@@ -319,9 +334,13 @@ async def readyz(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ready"})
 
 
-@app.get("/circuits", tags=["operação"])
+@app.get(
+    "/circuits",
+    tags=["operação"],
+    dependencies=[Depends(exigir_chave_suporte)],
+)
 async def circuits(request: Request) -> dict[str, list[dict[str, Any]]]:
-    """Estado atual de cada disjuntor de circuito (diagnóstico)."""
+    """Estado de cada disjuntor (diagnóstico); exige X-Support-Key como /api/v1/suporte."""
     breakers: dict[str, CircuitBreaker] = request.app.state.circuit_breakers
     return {"circuit_breakers": [b.status() for b in breakers.values()]}
 
