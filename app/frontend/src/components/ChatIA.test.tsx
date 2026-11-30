@@ -102,8 +102,8 @@ describe('ChatIA e chatApi (Issue #12 · T0016)', () => {
     expect(screen.getByText('Cachoeira do Urubu')).toBeInTheDocument();
 
     const botaoEnvio = screen.getByRole('button', { name: 'Enviar por e-mail / WhatsApp' });
-    expect(botaoEnvio).toBeDisabled();
-    expect(botaoEnvio).toHaveAttribute('title', 'Em breve');
+    expect(botaoEnvio).toBeEnabled();
+    expect(botaoEnvio).toHaveAttribute('title', 'Enviar roteiro');
     expect(screen.getByRole('link', { name: 'Ver rota no Google Maps' })).toHaveAttribute(
       'href',
       ROTEIRO_EXEMPLO.map_url,
