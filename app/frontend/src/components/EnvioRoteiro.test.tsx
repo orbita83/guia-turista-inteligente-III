@@ -59,7 +59,9 @@ describe('despacho de roteiro', () => {
     ]);
     finish(Response.json({ trace_id: 'trace-1', scheduled: true }, { status: 202 }));
     expect(await screen.findByRole('status')).toHaveTextContent('Envio do roteiro agendado');
-    await waitFor(() => expect(onSent).toHaveBeenCalledOnce());
+    expect(onSent).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Concluir' }));
+    expect(onSent).toHaveBeenCalledOnce();
   });
 
   it('envia itinerary pelo cliente sem incluir trip_id', async () => {

@@ -56,7 +56,6 @@ export function EnvioRoteiro({
     try {
       await enviarRoteiro(pedido);
       setState('sent');
-      onSent?.();
     } catch (cause) {
       const messages: Record<number, string> = {
         401: 'Sua sessão expirou. Entre novamente para enviar o roteiro.',
@@ -144,6 +143,11 @@ export function EnvioRoteiro({
             ? 'Agendando envio…'
             : ''}
       </p>
+      {state === 'sent' && onSent && (
+        <button type="button" onClick={onSent}>
+          Concluir
+        </button>
+      )}
       {state === 'error' && error && (
         <ErroAmigavel
           mensagem={error.message}
