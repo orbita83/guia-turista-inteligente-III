@@ -1,1 +1,50 @@
 /* Estilos do envio multicanal de roteiro — implementados por P5 na issue #15 (T0014). */
+/* Formulário reutilizado nas abas da viagem e no chat. */
+.envio-roteiro {
+  width: 100%;
+  margin-block: 1rem;
+}
+.envio-roteiro fieldset {
+  display: grid;
+  gap: 0.65rem;
+  border: 1px solid currentColor;
+  border-radius: 0.75rem;
+  padding: 1rem;
+}
+.envio-roteiro-canais {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.envio-roteiro input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.65rem;
+  border: 1px solid currentColor;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+.envio-roteiro button {
+  padding: 0.65rem 1rem;
+  border-radius: 0.4rem;
+  font: inherit;
+  cursor: pointer;
+}
+.envio-roteiro button[aria-pressed='true'] {
+  font-weight: 700;
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.envio-roteiro :focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+.envio-roteiro button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+@media print {
+  .envio-roteiro {
+    display: none;
+  }
+}

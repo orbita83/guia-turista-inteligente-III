@@ -1,10 +1,6 @@
-import { useState, type KeyboardEvent } from 'react';
-import {
-  baixarArquivoGpx,
-  gerarLinkGoogleMaps,
-  gerarLinkWhatsApp,
-  geometriaValida,
-} from '../services/routeCalculator';
+import { type KeyboardEvent } from 'react';
+import { gerarLinkGoogleMaps } from '../services/routeCalculator';
+import { EnvioRoteiro } from './EnvioRoteiro';
 import type { AbaViagem, PercursoAlternativo, RotaAlternativa, Viagem } from '../types/domain';
 
 export interface TripNavigationTabsProps {
@@ -22,21 +18,8 @@ export function TripNavigationTabs({
   abaAtiva,
   onAbaChange,
   onExcluir,
-  onGpxDownload,
-  rotaAtiva,
-  alternativaAtiva,
 }: TripNavigationTabsProps) {
-  const [gpxFeedback, setGpxFeedback] = useState('');
-  const geometria =
-    rotaAtiva?.coordenadas ?? alternativaAtiva?.geometria ?? viagem.percurso.geometria;
-  const podeExportar = geometriaValida(geometria);
   const linkMaps = gerarLinkGoogleMaps(viagem.origem, viagem.destino);
-  const linkWhatsapp = gerarLinkWhatsApp(
-    viagem.origem,
-    viagem.destino,
-    rotaAtiva ?? alternativaAtiva?.distancia ?? viagem.percurso.distancia,
-    rotaAtiva ? undefined : (alternativaAtiva?.tempo ?? viagem.percurso.tempo),
-  );
 
   const handlePrint = () => {
     if (typeof window !== 'undefined') {
@@ -56,28 +39,6 @@ export function TripNavigationTabs({
     event.preventDefault();
     onAbaChange(tabs[next]);
     event.currentTarget.querySelector<HTMLElement>(`#tab-${tabs[next]}`)?.focus();
-  };
-
-  const handleGpx = async () => {
-    if (!geometriaValida(geometria) || !geometria) return;
-    try {
-      if (onGpxDownload) await onGpxDownload();
-      else
-        baixarArquivoGpx(
-          viagem.origem,
-          viagem.destino,
-          rotaAtiva ?? {
-            titulo: alternativaAtiva ? 'Rota alternativa' : 'Traçado principal',
-            coordenadas: geometria,
-            paradas: alternativaAtiva
-              ? (alternativaAtiva.autonomia?.paradas ?? [])
-              : (viagem.percurso.autonomia?.paradas ?? []),
-          },
-        );
-      setGpxFeedback('Arquivo GPX preparado para download.');
-    } catch {
-      setGpxFeedback('Não foi possível exportar o GPX. Tente novamente.');
-    }
   };
 
   return (
@@ -151,17 +112,6 @@ export function TripNavigationTabs({
           <span>Abrir no Maps</span>
         </a>
 
-        <a
-          href={linkWhatsapp}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="btn-trip-action btn-action-wpp"
-          title="Compartilhar resumo da viagem pelo WhatsApp"
-        >
-          <span aria-hidden="true">💬</span>
-          <span>WhatsApp</span>
-        </a>
-
         <button
           type="button"
           className="btn-trip-action btn-action-print"
@@ -181,21 +131,8 @@ export function TripNavigationTabs({
           <span aria-hidden="true">🗑️</span>
           <span>Excluir</span>
         </button>
-
-        <button
-          type="button"
-          className="btn-trip-action btn-action-gpx"
-          onClick={handleGpx}
-          disabled={!podeExportar}
-          title="Baixar arquivo GPX 1.1 da rota para GPS ou Garmin"
-        >
-          <span aria-hidden="true">📥</span>
-          <span>Baixar GPX</span>
-        </button>
       </div>
-      {gpxFeedback && (
-        <p role={gpxFeedback.startsWith('Não') ? 'alert' : 'status'}>{gpxFeedback}</p>
-      )}
+      <EnvioRoteiro key={viagem.id} tripId={viagem.id} />
     </nav>
   );
 }
