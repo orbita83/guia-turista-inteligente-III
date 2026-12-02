@@ -31,3 +31,7 @@ Execute `node --test docs/n8n/turismo-despachar-roteiro.test.mjs`. Os testes exe
 No n8n, verifique: mensagem recebida dentro da janela; repetição sequencial do mesmo evento; telefone inválido; credencial inválida; status `undelivered`; consulta indisponível; limite de consultas; template aprovado fora da janela. Confirme que a DLQ não contém contato nem conteúdo. Registre evidências sem dados pessoais. Até isso acontecer, mantenha WhatsApp desabilitado na interface.
 
 Referências: [Sandbox Twilio](https://www.twilio.com/docs/whatsapp/sandbox), [Messages API](https://www.twilio.com/docs/messaging/api/message-resource), [templates](https://www.twilio.com/docs/whatsapp/tutorial/send-whatsapp-notification-messages-templates), [Wait n8n](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.wait/).
+
+## Compatibilidade com o PR #49
+
+O resumo pode conter o guia completo. No texto livre, a agenda vem primeiro; o resumo usa no máximo 400 caracteres no espaço restante e o mapa permanece reservado no sufixo. Rótulos usam pt-BR/en, com fallback pt-BR. Integrar o PR #49 primeiro e atualizar este workflow preservando Montar email e a validação de textos de até 20.000 caracteres. Não importar uma exportação antiga sobre o fluxo de e-mail corrigido.

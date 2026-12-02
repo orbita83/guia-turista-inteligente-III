@@ -198,6 +198,8 @@ test('monta mensagem WhatsApp limitada e inclui dias, destino, mapa e telefone',
   assert.ok(Array.from(result.text).length <= 1500);
   assert.match(result.text, /Trajeto: Teresina → Piripiri/);
   assert.match(result.text, /Mapa: https:\/\/example.com\/map/);
+  assert.match(result.text, /Dia 1/);
+  assert.match(result.text, /Parque Nacional de Sete Cidades/);
   event.itinerary.summary = null;
   const short = run('Montar WhatsApp', { event })[0].json.text;
   assert.match(short, /Dia 1/);
@@ -354,4 +356,18 @@ test('grafo só aponta para nós existentes e todos os códigos compilam', () =>
     for (const output of connection.main) for (const edge of output) assert.ok(names.has(edge.node), edge.node);
   }
   for (const node of workflow.nodes) if (node.type === 'n8n-nodes-base.code') new vm.Script(`(function(){${node.parameters.jsCode}\n})()`);
+});
+
+
+test('guia completo não elimina atividades em pt-BR ou en e resumo ocupa no máximo 400 caracteres', () => {
+  for (const [language, label] of [['pt-BR','Dia 1'],['en','Day 1'],['es','Dia 1']]) {
+    const event = whatsappEvent();
+    event.language = language;
+    event.itinerary.summary = 'x'.repeat(20000);
+    const {text} = run('Montar WhatsApp', {event}, {references:{Config:whatsappConfig}})[0].json;
+    assert.ok(text.includes(label));
+    assert.ok(text.includes('Parque Nacional de Sete Cidades'));
+    assert.equal(text.match(/x/g)?.length,400);
+    assert.ok(Array.from(text).length <= 1500);
+  }
 });
