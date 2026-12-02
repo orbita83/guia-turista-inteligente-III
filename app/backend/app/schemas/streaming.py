@@ -1,9 +1,23 @@
 """Payload da aba de guia, independente da criação de uma viagem."""
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
-ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+from app.schemas.trips import higienizar_texto_livre
+
+_MAX_TEXTO = 256
+
+
+def _higienizar(valor: str) -> str:
+    # Mesma limpeza do /planejar (#3): texto que zera ou é perigoso é rejeitado, nunca volta ao bruto.
+    return higienizar_texto_livre(valor, max_length=_MAX_TEXTO)
+
+
+ShortText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=_MAX_TEXTO),
+    AfterValidator(_higienizar),
+]
 
 
 class GuideStreamRequest(BaseModel):
