@@ -36,3 +36,9 @@ reativar a entrega por SMTP.
 
 E-mails já entregues não são alterados. Uma nova entrega, depois de atualizar o
 backend e o workflow, utiliza a apresentação corrigida.
+
+## Limites e integração
+
+Resumo e descrição aceitam até 20.000 caracteres Unicode no contrato, backend e n8n. Viagens salvas maiores são limitadas durante a conversão; payloads diretos acima do teto são rejeitados. Os demais textos mantêm os limites existentes. Cabeçalhos só são reconhecidos no início de linha; agendas com atividades usam sempre Dia N, inclusive sem horário.
+
+Ordem sugerida: integrar este PR de e-mail primeiro e atualizar depois a branch do WhatsApp, resolvendo o JSON e preservando os testes de ambos. Não substituir o workflow publicado por uma exportação antiga. A validação SMTP real continua pendente; registrar o e-mail recebido com dados pessoais mascarados antes de liberar.

@@ -29,6 +29,8 @@ DLQ_EVENT_EXAMPLE: dict[str, Any] = {
     },
 }
 
+MAX_ITINERARY_TEXT_LENGTH = 20_000
+
 ITINERARY_EXAMPLE: dict[str, Any] = {
     "trip_id": "trip-exemplo-001",
     "title": "Roteiro Teresina a Piripiri",
@@ -144,7 +146,7 @@ class ItineraryActivity(BaseModel):
 
     time: str | None = None
     title: str
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=MAX_ITINERARY_TEXT_LENGTH)
 
 
 class ItineraryDay(BaseModel):
@@ -168,7 +170,7 @@ class Itinerary(BaseModel):
     destination: str
     distance_km: float | None = None
     duration_min: float | None = None
-    summary: str | None = None
+    summary: str | None = Field(default=None, max_length=MAX_ITINERARY_TEXT_LENGTH)
     days: list[ItineraryDay] = Field(min_length=1)
     map_url: HttpUrl | None = None
 

@@ -7,7 +7,12 @@ from urllib.parse import urlencode
 
 from pydantic import HttpUrl
 
-from app.schemas.events import Itinerary, ItineraryActivity, ItineraryDay
+from app.schemas.events import (
+    MAX_ITINERARY_TEXT_LENGTH,
+    Itinerary,
+    ItineraryActivity,
+    ItineraryDay,
+)
 
 
 def _numero(value: Any) -> float | None:
@@ -27,7 +32,7 @@ def viagem_para_itinerary(viagem: dict[str, Any]) -> Itinerary:
     activities = [
         ItineraryActivity(
             title=str(item["nome"])[:500],
-            description=str(item.get("descricao") or "").strip() or None,
+            description=str(item.get("descricao") or "").strip()[:MAX_ITINERARY_TEXT_LENGTH] or None,
         )
         for item in attractions
         if isinstance(item, dict) and item.get("nome")
@@ -55,7 +60,7 @@ def viagem_para_itinerary(viagem: dict[str, Any]) -> Itinerary:
         destination=destination,
         distance_km=distance,
         duration_min=duration_min,
-        summary=guide or None,
+        summary=guide[:MAX_ITINERARY_TEXT_LENGTH] or None,
         days=[ItineraryDay(day=1, activities=activities)],
         map_url=HttpUrl(
             "https://www.google.com/maps/dir/?"

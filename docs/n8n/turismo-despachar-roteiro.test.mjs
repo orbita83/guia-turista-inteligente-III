@@ -179,7 +179,7 @@ test('erro SMTP segue para DLQ sem expor erro bruto nem impedir retentativa', ()
 test('separa seções e turnos do guia sem cortar o final', () => {
   const event = fixture();
   const ending = 'Finalize com queijos artesanais e doces caseiros.';
-  event.itinerary.summary = '📍 Pontos turísticos\n' + 'Descrição completa do destino. '.repeat(25) + '\nManhã: Visite a praça. Tarde: Caminhe pelo centro. Noite: Confirme a programação.\n🍽️ Culinária\n' + ending + '\n💡 Dica de ouro\nConfira a previsão.';
+  event.itinerary.summary = '📍 Pontos turísticos\n' + 'Descrição completa do destino. '.repeat(25) + '\nManhã: Visite a praça.\nTarde: Caminhe pelo centro.\nNoite: Confirme a programação.\n🍽️ Culinária\n' + ending + '\n💡 Dica de ouro\nConfira a previsão.';
   event.itinerary.days[0].activities = [];
   const email = run('Montar email', {event})[0].json;
   for (const label of ['Pontos turísticos','Manhã','Tarde','Noite','Culinária','Dica de ouro']) assert.match(email.html,new RegExp('<h[23][^>]*>'+label+'</h[23]>'));
@@ -204,4 +204,34 @@ test('não interpreta HTML dentro de títulos, turnos ou parágrafos', () => {
   assert.doesNotMatch(html,/<script>|<img/);
   assert.match(html,/&lt;script&gt;/);
   assert.match(html,/Queijo &amp; café/);
+});
+
+
+test('dia único sem horário mantém Dia 1 e Day 1', () => {
+  for (const [language,label] of [['pt-BR','Dia 1'],['en','Day 1']]) {
+    const event = fixture(); event.language = language;
+    const html = run('Montar email', {event})[0].json.html;
+    assert.ok(html.includes('>'+label+'</h2>'));
+    assert.doesNotMatch(html, /Locais recomendados|Recommended places/);
+  }
+});
+
+test('palavras dentro de frases não viram cabeçalhos', () => {
+  const event = fixture();
+  event.itinerary.summary = 'Durante a Noite: veja a praça. Dia 2: depende da chuva. 📍 Pontos turísticos: também em uma frase.\n  Manhã: Visite o museu.';
+  const html = run('Montar email', {event})[0].json.html;
+  assert.doesNotMatch(html, /<h[23][^>]*>(Noite|Dia 2|Pontos turísticos)<\/h[23]>/);
+  assert.match(html, /<h3[^>]*>Manhã<\/h3>/);
+  assert.ok(html.includes('Durante a Noite: veja a praça.'));
+});
+
+test('resumo e descrição têm teto de 20000 caracteres inclusive Unicode', () => {
+  for (const field of ['summary','description']) {
+    const event = fixture();
+    const target = field === 'summary' ? event.itinerary : event.itinerary.days[0].activities[0];
+    target[field] = '😀'.repeat(20000);
+    assert.equal(run('Validar e deduplicar', {body:event})[0].json.valid,true);
+    target[field] += 'a';
+    assert.equal(run('Validar e deduplicar', {body:event})[0].json.failureType,'InvalidItinerary');
+  }
 });
