@@ -174,3 +174,54 @@ test('erro SMTP segue para DLQ sem expor erro bruto nem impedir retentativa', ()
   assert.equal(state.sentEventIds, undefined);
   assert.equal(run('Validar e deduplicar', { body: event }, { state })[0].json.valid, true);
 });
+
+test('WhatsApp exige configuracao Twilio valida e valida telefone', () => {
+  const event = fixture();
+  event.channel = 'whatsapp';
+  event.recipient = { name: 'Viajante', phone: '+5586999999999', email: null };
+  assert.equal(run('Validar e deduplicar', { body: event })[0].json.failureType, 'InvalidConfiguration');
+  const config = { fromEmail: 'sender@example.invalid', environment: 'local', twilioAccountSid: 'AC' + 'a'.repeat(32), twilioWhatsappFrom: 'whatsapp:+14155238886' };
+  assert.equal(run('Validar e deduplicar', { body: event }, { references: { Config: config } })[0].json.valid, true);
+  event.recipient.phone = '123';
+  assert.equal(run('Validar e deduplicar', { body: event }, { references: { Config: config } })[0].json.failureType, 'InvalidRecipient');
+});
+
+test('monta mensagem WhatsApp limitada e inclui dias, destino, mapa e telefone', () => {
+  const event = fixture();
+  event.channel = 'whatsapp';
+  event.recipient.phone = '+5586999999999';
+  event.itinerary.map_url = 'https://example.com/map';
+  event.itinerary.summary = 'x'.repeat(4000);
+  const result = run('Montar WhatsApp', { event })[0].json;
+  assert.equal(result.to, 'whatsapp:+5586999999999');
+  assert.ok(Array.from(result.text).length <= 1500);
+  assert.match(result.text, /Trajeto: Teresina → Piripiri/);
+  assert.match(result.text, /Mapa: https:\/\/example.com\/map/);
+  event.itinerary.summary = null;
+  const short = run('Montar WhatsApp', { event })[0].json.text;
+  assert.match(short, /Dia 1/);
+  assert.match(short, /Parque Nacional de Sete Cidades/);
+  assert.doesNotMatch(short, /null|undefined/);
+});
+
+test('aceite Twilio e erro seguem ramos separados e erro nao expoe contato nem segredos', () => {
+  const event = fixture();
+  event.channel = 'whatsapp';
+  event.recipient.phone = '+5586999999999';
+  const sender = workflow.nodes.find(n => n.name === 'Enviar WhatsApp Twilio');
+  assert.equal(sender.onError, 'continueErrorOutput');
+  assert.equal(sender.parameters.genericAuthType, 'httpBasicAuth');
+  assert.equal(sender.credentials.httpBasicAuth.name, 'cred-twilio');
+  assert.equal(workflow.connections[sender.name].main[0][0].node, 'Registrar aceite WhatsApp');
+  assert.equal(workflow.connections[sender.name].main[1][0].node, 'Falha WhatsApp');
+  const state = {};
+  const references = { 'Montar WhatsApp': { event } };
+  const failure = run('Falha WhatsApp', { error: 'provider-secret +5586999999999' }, { state, references })[0].json;
+  const dlq = run('Montar DLQ', failure, { state })[0].json;
+  assert.equal(dlq.error.type, 'WhatsAppDeliveryFailed');
+  assert.doesNotMatch(JSON.stringify(dlq), /provider-secret|5586999999999/);
+  assert.equal(state.sentEventIds, undefined);
+  const accepted = run('Registrar aceite WhatsApp', {}, { state, references })[0].json;
+  assert.equal(accepted.accepted, true);
+  assert.equal(state.sentEventIds[0], event.event_id);
+});
