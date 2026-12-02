@@ -3,6 +3,7 @@
 import type { ComponentType, FormEvent, KeyboardEvent } from 'react';
 import { useEffect, useId, useRef, useState } from 'react';
 
+import { useIdioma } from '../hooks/useIdioma';
 import { ChatApiError, enviarMensagem } from '../services/chatApi';
 import type { Itinerary, MensagemChat } from '../types/chat';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../types/chat';
 import { EnvioRoteiro } from './EnvioRoteiro';
 import { ErroAmigavel } from './ErroAmigavel';
+import { SeletorIdioma } from './SeletorIdioma';
 
 const ORIGEM_PADRAO = 'Teresina - PI';
 const DESTINO_PADRAO = 'Piripiri - PI';
@@ -101,12 +103,24 @@ function extrairTraceIdDeExcecao(err: unknown): string | undefined {
   return undefined;
 }
 
+function formatarMensagemI18n(
+  template: string,
+  variaveis: Record<string, string | number>,
+): string {
+  return template.replace(/\{(\w+)\}/g, (_, chave: string) =>
+    Object.prototype.hasOwnProperty.call(variaveis, chave)
+      ? String(variaveis[chave])
+      : `{${chave}}`,
+  );
+}
+
 export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps = {}) {
   const idBase = useId();
   const inputMensagemId = `${idBase}-mensagem`;
   const inputOrigemId = `${idBase}-origem`;
   const inputDestinoId = `${idBase}-destino`;
   const statusLimiteId = `${idBase}-status-limite`;
+  const { direcao, t } = useIdioma();
 
   const [messages, setMessages] = useState<MensagemChat[]>([]);
   const [inputText, setInputText] = useState('');
@@ -310,25 +324,26 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
   }
 
   return (
-    <section className="card chat-ia-card" aria-label="Assistente de Roteiro com IA">
+    <section className="card chat-ia-card" aria-label={t.sectionAriaLabel} dir={direcao}>
       <header className="chat-ia-header">
         <div>
-          <h2 className="chat-ia-title">💬 Conversar com a IA para montar o roteiro</h2>
-          <p className="chat-ia-subtitle">
-            Personalize seu roteiro informando ritmo, acompanhantes e preferências gastronômicas.
-          </p>
+          <h2 className="chat-ia-title">{t.title}</h2>
+          <p className="chat-ia-subtitle">{t.subtitle}</p>
         </div>
-        {(done || limiteMensagensAtingido) && (
-          <button type="button" className="chat-ia-btn-secondary" onClick={handleNovaConversa}>
-            Nova conversa
-          </button>
-        )}
+        <div className="chat-ia-header-actions">
+          <SeletorIdioma disabled={isSending} />
+          {(done || limiteMensagensAtingido) && (
+            <button type="button" className="chat-ia-btn-secondary" onClick={handleNovaConversa}>
+              {t.newConversation}
+            </button>
+          )}
+        </div>
       </header>
 
       <div className="chat-ia-context-row">
         <div className="chat-ia-field">
           <label htmlFor={inputOrigemId} className="chat-ia-label">
-            Origem do roteiro no chat
+            {t.originLabel}
           </label>
           <input
             id={inputOrigemId}
@@ -345,7 +360,7 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
         </div>
         <div className="chat-ia-field">
           <label htmlFor={inputDestinoId} className="chat-ia-label">
-            Destino do roteiro no chat
+            {t.destinationLabel}
           </label>
           <input
             id={inputDestinoId}
@@ -368,12 +383,10 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
         aria-live="polite"
         aria-relevant="additions text"
         aria-busy={isSending}
-        aria-label="Histórico da conversa com a IA"
+        aria-label={t.logAriaLabel}
       >
         {messages.length === 0 ? (
-          <p className="chat-ia-empty">
-            Envie uma mensagem para iniciar o diálogo guiado (ritmo, acompanhantes e gastronomia).
-          </p>
+          <p className="chat-ia-empty">{t.emptyState}</p>
         ) : (
           <ul className="chat-ia-message-list">
             {messages.map((msg, index) => (
@@ -382,7 +395,7 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
                 className={`chat-ia-message chat-ia-message-${msg.role}`}
               >
                 <span className="chat-ia-message-author">
-                  {msg.role === 'user' ? 'Você' : 'Assistente IA'}
+                  {msg.role === 'user' ? t.userAuthor : t.assistantAuthor}
                 </span>
                 <p className="chat-ia-message-content">{msg.content}</p>
               </li>
@@ -393,7 +406,7 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
         {isSending && (
           <div className="chat-ia-typing" role="status">
             <span className="spinner-inline" aria-hidden="true" />
-            <span>Assistente está digitando...</span>
+            <span>{t.typingStatus}</span>
           </div>
         )}
       </div>
@@ -417,7 +430,7 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
                     className="chat-ia-btn-secondary chat-ia-copy-btn"
                     onClick={() => void handleCopiarTraceId(erro.traceId!)}
                   >
-                    {copiado ? 'Código copiado' : 'Copiar código'}
+                    {copiado ? t.codeCopiedButton : t.copyCodeButton}
                   </button>
                 </p>
               )}
@@ -426,7 +439,7 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
                 className="chat-ia-btn-secondary"
                 onClick={handleTentarNovamente}
               >
-                Tentar novamente
+                {t.retryButton}
               </button>
             </div>
           )}
@@ -436,7 +449,7 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
       <form className="chat-ia-form" onSubmit={handleFormSubmit} noValidate>
         <div className="chat-ia-input-group">
           <label htmlFor={inputMensagemId} className="chat-ia-label">
-            Mensagem para o assistente
+            {t.messageLabel}
           </label>
           <div className="chat-ia-input-row">
             <input
@@ -444,7 +457,7 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
               id={inputMensagemId}
               type="text"
               className="chat-ia-input chat-ia-message-input"
-              placeholder="Ex.: Quero um roteiro com ritmo tranquilo..."
+              placeholder={t.messagePlaceholder}
               value={inputText}
               aria-describedby={statusLimiteId}
               aria-invalid={limiteCaracteresExcedido}
@@ -453,24 +466,30 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
               onKeyDown={handleInputKeyDown}
             />
             <button type="submit" className="chat-ia-submit-btn" disabled={envioDesabilitado}>
-              {isSending ? 'Enviando...' : 'Enviar'}
+              {isSending ? t.sendingButton : t.sendButton}
             </button>
           </div>
           <div id={statusLimiteId} className="chat-ia-counters" aria-live="polite">
             <span>
-              {inputText.length}/{MAX_CHAT_MESSAGE_LENGTH} caracteres
+              {formatarMensagemI18n(t.charsCounter, {
+                count: inputText.length,
+                max: MAX_CHAT_MESSAGE_LENGTH,
+              })}
             </span>
             <span>
-              {messages.length}/{MAX_CHAT_MESSAGES} mensagens
+              {formatarMensagemI18n(t.messagesCounter, {
+                count: messages.length,
+                max: MAX_CHAT_MESSAGES,
+              })}
             </span>
             {limiteCaracteresExcedido && (
               <span className="chat-ia-limit-warning" role="alert">
-                Limite máximo de {MAX_CHAT_MESSAGE_LENGTH} caracteres por mensagem excedido.
+                {formatarMensagemI18n(t.charLimitWarning, { max: MAX_CHAT_MESSAGE_LENGTH })}
               </span>
             )}
             {limiteMensagensAtingido && (
               <span className="chat-ia-limit-warning" role="status">
-                Limite de {MAX_CHAT_MESSAGES} mensagens por conversa atingido.
+                {formatarMensagemI18n(t.messageLimitWarning, { max: MAX_CHAT_MESSAGES })}
               </span>
             )}
           </div>
@@ -478,7 +497,10 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
       </form>
 
       {done && itinerary && (
-        <section className="chat-ia-itinerary" aria-label={`Roteiro final: ${itinerary.title}`}>
+        <section
+          className="chat-ia-itinerary"
+          aria-label={formatarMensagemI18n(t.finalItineraryAria, { title: itinerary.title })}
+        >
           <header className="chat-ia-itinerary-header">
             <div>
               <h3 className="chat-ia-itinerary-title">{itinerary.title}</h3>
@@ -498,21 +520,23 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
                   rel="noopener noreferrer"
                   className="chat-ia-btn-secondary chat-ia-map-link"
                 >
-                  Ver rota no Google Maps
+                  {t.viewOnGoogleMaps}
                 </a>
               )}
               <button
                 type="button"
                 className="chat-ia-send-itinerary-btn"
                 disabled={!envioRoteiroDisponivel}
-                title={envioRoteiroDisponivel ? 'Enviar roteiro' : 'Em breve'}
+                title={
+                  envioRoteiroDisponivel ? t.sendItineraryTitleReady : t.sendItineraryTitleSoon
+                }
                 onClick={() => {
                   if (envioRoteiroDisponivel) {
                     setMostrarModalEnvio(true);
                   }
                 }}
               >
-                Enviar por e-mail / WhatsApp
+                {t.sendItineraryButton}
               </button>
             </div>
           </header>
@@ -522,7 +546,9 @@ export function ChatIA({ envioRoteiroDisponivel: envioRoteiroProp }: ChatIAProps
           <div className="chat-ia-days-list">
             {itinerary.days.map((day) => (
               <article key={day.day} className="chat-ia-day-card">
-                <h4 className="chat-ia-day-title">Dia {day.day}</h4>
+                <h4 className="chat-ia-day-title">
+                  {formatarMensagemI18n(t.dayTitle, { day: day.day })}
+                </h4>
                 <ul className="chat-ia-activities-list">
                   {day.activities.map((activity, idx) => (
                     <li key={`${day.day}-${idx}`} className="chat-ia-activity-item">
