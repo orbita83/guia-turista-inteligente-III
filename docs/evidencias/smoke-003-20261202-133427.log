@@ -1,4 +1,4 @@
-Smoke test spec 003 (#20) - 2026-12-02 11:34:14 -03:00
+Smoke test spec 003 (#20) - 2026-12-02 13:34:27 -03:00
 BaseUrl=<BASE_URL> AppUrl=http://localhost:8001 PowerShell=5.1.26100.9818
 [OK] 1. /healthz - HTTP 200
 [OK] 2. /metrics bloqueado - HTTP 404
@@ -6,14 +6,15 @@ BaseUrl=<BASE_URL> AppUrl=http://localhost:8001 PowerShell=5.1.26100.9818
 [OK] 2. /docs bloqueado - HTTP 404
 [OK] 2. /openapi.json bloqueado - HTTP 404
 [OK] 2. /api/v1/operacao/telemetria bloqueado - HTTP 404
-[OK] 3. /testardlq - HTTP 202 trace_id=aeee7e8886e54f458b9ba72e5d138960
-[PENDENTE] 3. alerta DLQ no Telegram - confirmação manual: O alerta de teste com trace_id=aeee7e8886e54f458b9ba72e5d138960 chegou ao grupo técnico do Telegram?
+[OK] 3. /testardlq - HTTP 202 trace_id=b4dfdf6072564d8cb4f1116bb9cb9223
+[PENDENTE] 3. alerta DLQ no Telegram - confirmação manual: O alerta de teste com trace_id=b4dfdf6072564d8cb4f1116bb9cb9223 chegou ao grupo técnico do Telegram?
 [OK] 3. evidência 7 - 3 linha(s) gravadas em 07-logs-backgroundtasks.log
 [OK] 4. /suporte/status sem chave - HTTP 401
 [OK] 4. /suporte/status com chave - HTTP 200 status=ok dependencies=weather,guide
 [PENDENTE] 5. ChatOps /status - confirmação manual: Enviou /status no Telegram e o bot respondeu com o estado do backend?
 [PENDENTE] 5. ChatOps /telemetria - confirmação manual: Enviou /telemetria no Telegram e o bot respondeu com os números?
-[PULADO] 6. despacho - sem -Email
+[OK] 6. despacho - HTTP 202 trace_id=6d44a927271140a29ecb256a9ccf38ef (roteiro de teste [TESTE] (sem -TripId/-SessionCookie))
+[PENDENTE] 6. e-mail recebido - confirmação manual: O e-mail do roteiro chegou à caixa de m***@gmail.com?
 [PULADO] 7. falha real - informe -FalhaPath com uma rota que falhe de verdade no ambiente local
 
-Resumo: 15 verificação(ões), 0 falha(s), 5 pendente(s)/pulada(s)/aviso(s)
+Resumo: 16 verificação(ões), 0 falha(s), 5 pendente(s)/pulada(s)/aviso(s)

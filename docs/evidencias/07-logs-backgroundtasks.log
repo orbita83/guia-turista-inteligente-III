@@ -1,6 +1,6 @@
 # Evidência 7 (P1): resposta do /testardlq e envio do evento em BackgroundTasks
-# Gerado por scripts/smoke-003.ps1 em 2026-12-02 11:34:14 -03:00
-# trace_id=aeee7e8886e54f458b9ba72e5d138960
+# Gerado por scripts/smoke-003.ps1 em 2026-12-02 13:34:27 -03:00
+# trace_id=b4dfdf6072564d8cb4f1116bb9cb9223
 INFO:     168.x.x.x:0 - "POST /api/v1/suporte/testardlq HTTP/1.1" 202 Accepted
-2026-12-02 11:34:17,001 INFO app.services.events Iniciando envio de evento ao n8n webhook=turismo-dlq event_id=dfce7a28-31e4-4c77-94ba-cac4e45f6a06 trace_id=aeee7e8886e54f458b9ba72e5d138960
-2026-12-02 11:34:17,924 INFO app.services.events Concluído: evento enviado ao n8n webhook=turismo-dlq status=202 event_id=dfce7a28-31e4-4c77-94ba-cac4e45f6a06 trace_id=aeee7e8886e54f458b9ba72e5d138960
+2026-12-02 13:34:29,505 INFO app.services.events Iniciando envio de evento ao n8n webhook=turismo-dlq event_id=45a0c010-9662-478e-8ae8-8a8cee404f55 trace_id=b4dfdf6072564d8cb4f1116bb9cb9223
+2026-12-02 13:34:30,625 INFO app.services.events Concluído: evento enviado ao n8n webhook=turismo-dlq status=202 event_id=45a0c010-9662-478e-8ae8-8a8cee404f55 trace_id=b4dfdf6072564d8cb4f1116bb9cb9223
