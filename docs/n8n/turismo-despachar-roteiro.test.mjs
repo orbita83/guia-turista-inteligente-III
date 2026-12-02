@@ -18,10 +18,11 @@ const fixture = () => ({
   },
 });
 
-function run(name, input, { state = {}, references = {} } = {}) {
+function run(name, input, { state = {}, references = {}, runIndex = 0 } = {}) {
   const node = workflow.nodes.find((candidate) => candidate.name === name);
   assert.ok(node, `Nó ausente: ${name}`);
   return vm.runInNewContext(`(function () { ${node.parameters.jsCode}\n})()`, {
+    $runIndex: runIndex,
     $input: { first: () => ({ json: input }) },
     $getWorkflowStaticData: () => state,
     $: (nodeName) => ({ first: () => ({ json: references[nodeName] ?? {
@@ -221,7 +222,136 @@ test('aceite Twilio e erro seguem ramos separados e erro nao expoe contato nem s
   assert.equal(dlq.error.type, 'WhatsAppDeliveryFailed');
   assert.doesNotMatch(JSON.stringify(dlq), /provider-secret|5586999999999/);
   assert.equal(state.sentEventIds, undefined);
-  const accepted = run('Registrar aceite WhatsApp', {}, { state, references })[0].json;
+  const accepted = run('Registrar aceite WhatsApp', { sid: 'SM' + 'a'.repeat(32) }, { state, references })[0].json;
   assert.equal(accepted.accepted, true);
   assert.equal(state.sentEventIds[0], event.event_id);
+});
+
+const sid = 'SM' + 'a'.repeat(32);
+const whatsappConfig = {
+  environment: 'local', twilioAccountSid: 'AC' + 'a'.repeat(32),
+  twilioWhatsappFrom: 'whatsapp:+14155238886', twilioMessageMode: 'session',
+};
+function whatsappEvent() {
+  return { ...fixture(), channel: 'whatsapp', recipient: { name: 'Viajante', phone: '+5586999999999' } };
+}
+
+test('WhatsApp funciona sem remetente SMTP, mas rejeita modo ou template inválido', () => {
+  const event = whatsappEvent();
+  const validate = config => run('Validar e deduplicar', { body: event }, { references: { Config: config } })[0].json;
+  assert.equal(validate(whatsappConfig).valid, true);
+  assert.equal(validate({ ...whatsappConfig, twilioMessageMode: 'other' }).failureType, 'InvalidConfiguration');
+  assert.equal(validate({ ...whatsappConfig, twilioMessageMode: 'template' }).failureType, 'InvalidConfiguration');
+  assert.equal(validate({ ...whatsappConfig, twilioMessageMode: 'template', twilioContentSid: 'HX' + 'b'.repeat(32) }).valid, true);
+  assert.equal(validate({ ...whatsappConfig, environment: 'invalid' }).failureType, 'InvalidConfiguration');
+});
+
+test('texto livre e template geram formulários mutuamente exclusivos e preservam quebras reais', () => {
+  const event = whatsappEvent();
+  event.itinerary.title = 'Passeio\n especial';
+  const make = config => run('Montar WhatsApp', { event }, { references: { Config: config } })[0].json;
+  const session = make(whatsappConfig);
+  assert.equal(session.form.Body, session.text);
+  assert.ok(session.text.includes('\nDia 1\n'));
+  assert.ok(!session.text.includes('\\n'));
+  assert.equal(session.form.To, 'whatsapp:+5586999999999');
+  assert.equal(session.form.ContentSid, undefined);
+  const template = make({ ...whatsappConfig, twilioMessageMode: 'template', twilioContentSid: 'HX' + 'b'.repeat(32) });
+  assert.equal(template.form.Body, undefined);
+  assert.deepEqual(JSON.parse(template.form.ContentVariables), { '1': 'Passeio especial', '2': 'Teresina', '3': 'Piripiri' });
+  assert.equal(template.form.ContentSid, 'HX' + 'b'.repeat(32));
+});
+
+test('aceite exige Message SID antes de deduplicar; resposta inválida não marca enviado', () => {
+  const state = {};
+  assert.throws(() => run('Registrar aceite WhatsApp', { sid: '../../bad' }, { state }), /Resposta Twilio inválida/);
+  assert.equal(state.sentEventIds, undefined);
+  const accepted = run('Registrar aceite WhatsApp', { sid }, { state, references: { 'Montar WhatsApp': { event: whatsappEvent() } } })[0].json;
+  assert.equal(accepted.message_sid, sid);
+  assert.equal(accepted.delivered, undefined);
+});
+
+function statusResult(status, runIndex = 0, responseSid = sid) {
+  return run('Avaliar status WhatsApp', { sid: responseSid, status, to: '+5586999999999', body: 'private' }, {
+    runIndex,
+    references: { 'Registrar aceite WhatsApp': { message_sid: sid }, 'Montar WhatsApp': { event: whatsappEvent() } },
+  })[0].json;
+}
+
+test('apenas delivered/read confirmam entrega; falhas posteriores vão à DLQ sem dados pessoais', () => {
+  for (const status of ['delivered', 'read']) {
+    assert.equal(statusResult(status).delivered, true);
+    assert.equal(statusResult(status).pending, false);
+  }
+  for (const status of ['failed', 'undelivered', 'canceled']) {
+    const result = statusResult(status);
+    assert.equal(result.failureType, 'WhatsAppDeliveryFailed');
+    const dlq = run('Montar DLQ', result)[0].json;
+    assert.equal(dlq.error.type, 'WhatsAppDeliveryFailed');
+    assert.doesNotMatch(JSON.stringify(dlq), /5586999999999|private/);
+  }
+});
+
+test('consultas pendentes são limitadas e inconsistência não vira confirmação de entrega', () => {
+  for (const status of ['accepted', 'queued', 'sending', 'sent', 'scheduled']) {
+    assert.equal(statusResult(status, 4).pending, true);
+    assert.equal(statusResult(status, 5).failureType, 'WhatsAppDeliveryUnconfirmed');
+  }
+  assert.equal(statusResult('unknown').failureType, 'WhatsAppDeliveryUnconfirmed');
+  assert.equal(statusResult('delivered', 0, 'SM' + 'b'.repeat(32)).failureType, 'WhatsAppDeliveryUnconfirmed');
+  const failure = run('Status WhatsApp indisponivel', { error: 'secret' }, { references: { 'Montar WhatsApp': { event: whatsappEvent() } } })[0].json;
+  assert.equal(run('Montar DLQ', failure)[0].json.error.type, 'WhatsAppDeliveryUnconfirmed');
+});
+
+test('formulário HTTP codifica caracteres especiais sem criar parâmetros adicionais', () => {
+  const node = workflow.nodes.find(n => n.name === 'Enviar WhatsApp Twilio');
+  const expression = node.parameters.body.slice(3, -2).trim();
+  const form = { From: 'whatsapp:+14155238886', To: 'whatsapp:+5586999999999', Body: 'Olá & Body=outra\n+ = ?' };
+  const encoded = vm.runInNewContext(expression, { $json: { form }, encodeURIComponent });
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(encoded)), form);
+});
+
+test('acompanhamento não retorna ao POST e exportação permanece sem dados salvos', () => {
+  const next = (name, output = 0) => workflow.connections[name].main[output][0]?.node;
+  assert.equal(next('Registrar aceite WhatsApp'), 'Aguardar status WhatsApp');
+  assert.equal(next('Registrar aceite WhatsApp', 1), 'Status WhatsApp indisponivel');
+  assert.equal(next('Consultar status WhatsApp', 1), 'Status WhatsApp indisponivel');
+  assert.equal(next('Status WhatsApp pendente'), 'Aguardar status WhatsApp');
+  assert.equal(next('WhatsApp entregue', 1), 'Montar DLQ');
+  const visited = new Set();
+  function visit(name) {
+    if (visited.has(name)) return;
+    visited.add(name);
+    for (const output of workflow.connections[name]?.main ?? []) for (const edge of output) visit(edge.node);
+  }
+  visit('Registrar aceite WhatsApp');
+  assert.ok(!visited.has('Enviar WhatsApp Twilio'));
+  assert.equal(workflow.active, false);
+  assert.equal(workflow.settings.saveDataSuccessExecution, 'none');
+  assert.equal(workflow.settings.saveDataErrorExecution, 'none');
+  assert.equal(Object.keys(workflow.pinData).length, 0);
+});
+
+test('texto em inglês preserva Unicode, remove controles e mantém mapa no limite', () => {
+  const event = whatsappEvent();
+  event.language = 'en';
+  event.itinerary.title = 'Trip\u0000 😀';
+  event.itinerary.summary = '😀'.repeat(2000);
+  event.itinerary.map_url = 'https://example.com/map?q=a&b=c';
+  const result = run('Montar WhatsApp', { event }, { references: { Config: whatsappConfig } })[0].json;
+  assert.ok(Array.from(result.text).length <= 1500);
+  assert.match(result.text, /Route: Teresina → Piripiri/);
+  assert.ok(result.text.endsWith('\nMap: https://example.com/map?q=a&b=c'));
+  assert.ok(!result.text.includes('\u0000'));
+  assert.ok(!result.text.includes('\ufffd'));
+});
+
+test('grafo só aponta para nós existentes e todos os códigos compilam', () => {
+  const names = new Set(workflow.nodes.map(n => n.name));
+  assert.equal(names.size, workflow.nodes.length);
+  for (const [name, connection] of Object.entries(workflow.connections)) {
+    assert.ok(names.has(name));
+    for (const output of connection.main) for (const edge of output) assert.ok(names.has(edge.node), edge.node);
+  }
+  for (const node of workflow.nodes) if (node.type === 'n8n-nodes-base.code') new vm.Script(`(function(){${node.parameters.jsCode}\n})()`);
 });
