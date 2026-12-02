@@ -1,0 +1,628 @@
+{
+  "name": "turismo-clima",
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "turismo-clima",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "SELECT_CRED_WEBHOOK_HEADER",
+          "name": "cred-webhook-header"
+        }
+      },
+      "webhookId": "turismo-clima"
+    },
+    {
+      "id": "validar",
+      "name": "Validar pedido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body;\nconst invalid = () => [{json:{valid:false,response:{detail:'Parâmetros inválidos.'}}}];\nconst allowed = ['trace_id','latitude','longitude','start_date','end_date','language'];\nif (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).some(k => !allowed.includes(k))) return invalid();\nif (typeof b.trace_id !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(b.trace_id)) return invalid();\nif (typeof b.latitude !== 'number' || !Number.isFinite(b.latitude) || b.latitude < -34 || b.latitude > 6 || typeof b.longitude !== 'number' || !Number.isFinite(b.longitude) || b.longitude < -74 || b.longitude > -34) return invalid();\nconst codes = ['pt-BR','en','es','fr','zh-CN','hi','ar','ru'];\nif (!codes.includes(b.language)) return invalid();\nfunction date(s) { if (typeof s !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return null; const d = new Date(s+'T00:00:00Z'); return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10)===s ? d : null; }\nconst start = date(b.start_date), end = date(b.end_date);\nconst now = new Date(); const today = Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate());\nif (!start || !end || start > end || end.getTime() > today + 15*86400000 || end.getTime() < today || start.getTime() < today) return invalid();\nreturn [{json:{valid:true,request:b}}];"
+      }
+    },
+    {
+      "id": "pedido-valido",
+      "name": "Pedido valido",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "responder-400",
+      "name": "Responder 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        660,
+        480
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "previsao",
+      "name": "Consultar Open-Meteo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        160
+      ],
+      "parameters": {
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "latitude",
+              "value": "={{ $('Validar pedido').first().json.request.latitude }}"
+            },
+            {
+              "name": "longitude",
+              "value": "={{ $('Validar pedido').first().json.request.longitude }}"
+            },
+            {
+              "name": "daily",
+              "value": "temperature_2m_max,temperature_2m_min,precipitation_probability_max"
+            },
+            {
+              "name": "timezone",
+              "value": "auto"
+            },
+            {
+              "name": "start_date",
+              "value": "={{ $('Validar pedido').first().json.request.start_date }}"
+            },
+            {
+              "name": "end_date",
+              "value": "={{ $('Validar pedido').first().json.request.end_date }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "normalizar",
+      "name": "Validar previsao",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        80
+      ],
+      "parameters": {
+        "jsCode": "const daily = $input.first().json.daily;\nconst req = $('Validar pedido').first().json.request;\nconst fail = () => [{json:{valid:false,days:[]}}];\nif (!daily || !Array.isArray(daily.time) || !Array.isArray(daily.temperature_2m_max) || !Array.isArray(daily.temperature_2m_min) || !Array.isArray(daily.precipitation_probability_max)) return fail();\nconst arrays = [daily.temperature_2m_max,daily.temperature_2m_min,daily.precipitation_probability_max];\nconst expected = Math.round((Date.parse(req.end_date+'T00:00:00Z') - Date.parse(req.start_date+'T00:00:00Z'))/86400000)+1;\nif (daily.time.length!==expected || arrays.some(a=>a.length!==expected)) return fail();\nconst days=[];\nfor(let i=0;i<expected;i++) {\n const date = new Date(Date.parse(req.start_date+'T00:00:00Z')+i*86400000).toISOString().slice(0,10);\n const min=daily.temperature_2m_min[i], max=daily.temperature_2m_max[i], rain=daily.precipitation_probability_max[i];\n if(daily.time[i]!==date || typeof min!=='number' || !Number.isFinite(min) || typeof max!=='number' || !Number.isFinite(max) || !Number.isInteger(rain) || rain<0 || rain>100) return fail();\n const wet=rain>=60, hot=max>=35;\n days.push({date,temp_min_c:min,temp_max_c:max,precipitation_probability:rain,alert:wet&&hot?'rain_and_heat':wet?'rain':hot?'heat':'none'});\n}\nreturn [{json:{valid:true,days}}];"
+      }
+    },
+    {
+      "id": "previsao-valida",
+      "name": "Previsao valida",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "gemini",
+      "name": "Consultar Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        -60
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({contents:[{parts:[{text:'Você é um guia de turismo. Com base na previsão abaixo, dê 3 a 5 orientações curtas ao viajante. Responda em '+$('Validar pedido').first().json.request.language+'. Não traduza nomes próprios de lugares. Previsão: '+JSON.stringify($('Validar previsao').first().json.days)}]}]}) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "SELECT_CRED_GEMINI_HEADER",
+          "name": "cred-gemini"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "resposta-ia",
+      "name": "Preparar resposta IA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -60
+      ],
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst parts = data?.candidates?.[0]?.content?.parts;\nconst guidance = Array.isArray(parts) ? parts.map(p => typeof p?.text === 'string' ? p.text : '').join('\\n').trim() : '';\nconst days = $('Validar previsao').first().json.days;\nif (!guidance) return [{json:{valid:false,days}}];\nreturn [{json:{valid:true,response:{days,guidance,source:'open-meteo'}}}];"
+      }
+    },
+    {
+      "id": "ia-valida",
+      "name": "Orientacao valida",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        -60
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "responder-ok",
+      "name": "Responder sucesso",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1980,
+        -140
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "falha-clima",
+      "name": "Falha Open-Meteo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        340
+      ],
+      "parameters": {
+        "jsCode": "const request = $('Validar pedido').first().json.request;\nreturn [{json:{request,days:[],failureType:'WeatherProviderUnavailable'}}];"
+      }
+    },
+    {
+      "id": "falha-ia",
+      "name": "Falha Gemini",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const request = $('Validar pedido').first().json.request;\nconst days = $('Validar previsao').first().json.days;\nreturn [{json:{request,days,failureType:'GuidanceProviderUnavailable'}}];"
+      }
+    },
+    {
+      "id": "montar-falha",
+      "name": "Preparar falha",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        320
+      ],
+      "parameters": {
+        "jsCode": "const {request,days,failureType} = $input.first().json;\nconst phrases={'pt-BR':'Previsão indisponível no momento.','en':'Forecast guidance is unavailable right now.','es':'La orientación meteorológica no está disponible en este momento.','fr':'Les conseils météo sont indisponibles pour le moment.','zh-CN':'天气建议暂时不可用。','hi':'मौसम संबंधी सलाह अभी उपलब्ध नहीं है।','ar':'الإرشادات الجوية غير متاحة حالياً.','ru':'Рекомендации по погоде временно недоступны.'};\nconst uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {const r=Math.floor(Math.random()*16);return (c==='x'?r:(r&3|8)).toString(16);});\nconst environment = $('Config').first().json.environment;\nconst dlq={event_type:'turismo.falha',event_id:uuid(),occurred_at:new Date().toISOString(),trace_id:request.trace_id,environment:['local','staging','production'].includes(environment)?environment:'production',is_test:false,request:{method:'POST',route:'turismo-clima',status_code:502,language:request.language},error:{type:failureType,message:failureType==='WeatherProviderUnavailable'?'Não foi possível consultar a previsão.':'Não foi possível gerar orientações climáticas.',stack_trace:''}};\nreturn [{json:{response:{days,guidance:phrases[request.language]||phrases['pt-BR'],source:'open-meteo'},dlq}}];"
+      }
+    },
+    {
+      "id": "responder-fallback",
+      "name": "Responder contingencia",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        2200,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.response) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "dlq",
+      "name": "Enviar DLQ",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Webhook').first().json.webhookUrl.replace('/webhook-test/', '/webhook/').replace(/\\/turismo-clima\\/?$/, '/turismo-dlq') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Preparar falha').first().json.dlq) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "SELECT_CRED_WEBHOOK_HEADER",
+          "name": "cred-webhook-header"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "falha-dlq",
+      "name": "Falha DLQ",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2640,
+        440
+      ],
+      "parameters": {
+        "errorMessage": "Falha ao publicar alerta de clima na DLQ."
+      }
+    },
+    {
+      "id": "config",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        110,
+        300
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "environment",
+              "name": "environment",
+              "value": "production",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "nota",
+      "name": "Configuracao e limites",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -320
+      ],
+      "parameters": {
+        "content": "## T0020 — turismo-clima\nImporte sem ativar. Selecione cred-webhook-header nos nós Webhook e Enviar DLQ. Selecione cred-gemini no nó Consultar Gemini: credencial Header Auth com nome x-goog-api-key e valor secreto, criada por P2 no n8n. Nunca inclua a chave no JSON. Ajuste Config.environment. A URL de produção é retornada pelo Webhook; a DLQ deve estar publicada na mesma instância. Limites de previsão: hoje até 15 dias futuros (16 dias incluindo hoje); datas passadas são rejeitadas. Idiomas suportados: pt-BR, en, es, fr, zh-CN, hi, ar, ru. O modelo escolhido precisa estar disponível na conta Gemini; falhas ou respostas vazias geram fallback e evento sanitizado à DLQ. Teste sucessos e falhas antes de ativar. Histórico e pin data ficam desativados no export.",
+        "height": 420,
+        "width": 680
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Validar pedido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar pedido": {
+      "main": [
+        [
+          {
+            "node": "Pedido valido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pedido valido": {
+      "main": [
+        [
+          {
+            "node": "Consultar Open-Meteo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar Open-Meteo": {
+      "main": [
+        [
+          {
+            "node": "Validar previsao",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Falha Open-Meteo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar previsao": {
+      "main": [
+        [
+          {
+            "node": "Previsao valida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Previsao valida": {
+      "main": [
+        [
+          {
+            "node": "Consultar Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Falha Open-Meteo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar Gemini": {
+      "main": [
+        [
+          {
+            "node": "Preparar resposta IA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Falha Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar resposta IA": {
+      "main": [
+        [
+          {
+            "node": "Orientacao valida",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Orientacao valida": {
+      "main": [
+        [
+          {
+            "node": "Responder sucesso",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Falha Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Falha Open-Meteo": {
+      "main": [
+        [
+          {
+            "node": "Preparar falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Falha Gemini": {
+      "main": [
+        [
+          {
+            "node": "Preparar falha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar falha": {
+      "main": [
+        [
+          {
+            "node": "Responder contingencia",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Responder contingencia": {
+      "main": [
+        [
+          {
+            "node": "Enviar DLQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar DLQ": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Falha DLQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "tags": []
+}
