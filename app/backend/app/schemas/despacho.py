@@ -7,7 +7,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.events import Itinerary, Recipient
+from app.schemas.events import MAX_ITINERARY_TEXT_LENGTH, Itinerary, Recipient
 
 
 class DestinatarioDespacho(Recipient):
@@ -52,14 +52,15 @@ def validar_tamanho_roteiro(itinerary: Itinerary) -> None:
     ):
         raise ValueError("O roteiro aceita até 30 dias e 20 atividades por dia.")
 
-    def verificar(value: object) -> None:
+    def verificar(value: object, key: str = "") -> None:
         if isinstance(value, float) and not math.isfinite(value):
             raise ValueError("Informe números finitos no roteiro.")
-        if isinstance(value, str) and len(value) > 500:
-            raise ValueError("Os textos do roteiro aceitam até 500 caracteres.")
+        limit = MAX_ITINERARY_TEXT_LENGTH if key in {"summary", "description"} else 500
+        if isinstance(value, str) and len(value) > limit:
+            raise ValueError(f"O texto {key} aceita até {limit} caracteres.")
         if isinstance(value, dict):
-            for item in value.values():
-                verificar(item)
+            for field, item in value.items():
+                verificar(item, field)
         if isinstance(value, list):
             for item in value:
                 verificar(item)
