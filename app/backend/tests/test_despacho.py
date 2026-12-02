@@ -266,3 +266,17 @@ async def test_http_202_entregue_antes_do_publicador_de_cinco_segundos(
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         despacho.limpar_rate_limit_despacho()
+
+
+def test_saved_guide_is_complete_and_not_duplicated():
+    guide = "📍 Pontos turísticos\n" + "História e cultura local. " * 30 + "\n🍽️ Culinária\nQueijos artesanais completos.\n💡 Dica de ouro\nConfirme a previsão."
+    itinerary = viagem_para_itinerary({"id":"complete","origem":"Abadiânia - GO","destino":"Abaeté - MG","dicas_destino":guide})
+    assert len(guide) > 500
+    assert itinerary.summary == guide
+    assert itinerary.days[0].activities == []
+
+
+def test_saved_attraction_description_is_not_truncated():
+    description = "Descrição da visita. " * 30 + "Final preservado."
+    itinerary = viagem_para_itinerary({"id":"full","origem":"A","destino":"B","atrativos":[{"nome":"Museu","descricao":description}]})
+    assert itinerary.days[0].activities[0].description == description

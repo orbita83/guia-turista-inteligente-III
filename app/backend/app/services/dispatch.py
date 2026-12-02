@@ -27,18 +27,14 @@ def viagem_para_itinerary(viagem: dict[str, Any]) -> Itinerary:
     activities = [
         ItineraryActivity(
             title=str(item["nome"])[:500],
-            description=str(item.get("descricao") or "")[:500] or None,
+            description=str(item.get("descricao") or "").strip() or None,
         )
         for item in attractions
         if isinstance(item, dict) and item.get("nome")
     ][:19]
     guide = str(viagem.get("dicas_destino") or "").strip()
-    # O contrato de envio usa um resumo limitado do guia legado.
-    if guide:
-        activities.append(
-            ItineraryActivity(title="Orientações do roteiro", description=guide[:500])
-        )
-    if not activities:
+    # O guia completo fica somente no resumo; não o duplica nas atividades.
+    if not activities and not guide:
         activities = [ItineraryActivity(title=f"Visita a {destination}"[:500])]
     # A viagem legada não possui agenda por dia. Agrupa os atrativos no dia 1.
     activities = activities[:20]
@@ -59,7 +55,7 @@ def viagem_para_itinerary(viagem: dict[str, Any]) -> Itinerary:
         destination=destination,
         distance_km=distance,
         duration_min=duration_min,
-        summary=guide[:500] or None,
+        summary=guide or None,
         days=[ItineraryDay(day=1, activities=activities)],
         map_url=HttpUrl(
             "https://www.google.com/maps/dir/?"
