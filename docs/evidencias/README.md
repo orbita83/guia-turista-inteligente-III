@@ -38,7 +38,7 @@
 | **4** | Pop-up acessível de posto ANP no mapa da rota | P3 — Vitor | [`04-popup-posto-anp.png`](04-popup-posto-anp.png) | ☑ Entregue |
 | **5** | Chat multilíngue com IA (inglês + idioma de outro alfabeto) | P4 — Alisson | [`05-chat-multilingue.png`](05-chat-multilingue.png) | ☑ Entregue |
 | **6** | Roteiro de viagem recebido por e-mail | P5 — Cássio | [`06-roteiro-recebido.png`](06-roteiro-recebido.png) · [`06-roteiro-recebido.md`](06-roteiro-recebido.md) | ☑ Entregue |
-| **7** | Logs de execução assíncrona com `BackgroundTasks` | P1 — Mateus | `07-logs-backgroundtasks.log` | ☐ Pendente (Issue #20 — aguarda execução do smoke) |
+| **7** | Logs de execução assíncrona com `BackgroundTasks` | P1 — Mateus | [`07-logs-backgroundtasks.log`](07-logs-backgroundtasks.log) · [`smoke-003-20261202-113414.log`](smoke-003-20261202-113414.log) | ☑ Entregue |
 | **8** *(extra)* | Resposta do workflow de clima (bônus) | P5 — Cássio | `08-clima-resposta.png` | ☐ Opcional (Issue #16 / PR #48) |
 
 ---
@@ -160,12 +160,11 @@
 ### Evidência 7 — Logs de execução assíncrona com `BackgroundTasks`
 
 - **Dono:** Pessoa 1 — Mateus (`@MateusARJ`)
-- **Status:** ☐ Pendente (script `scripts/smoke-003.ps1` e checklist [`smoke-checklist.md`](smoke-checklist.md) entregues no PR #50; aguarda execução do smoke test integrado da Issue #20 / `T0019`).
-- **O que mostra:** *(a preencher pelo responsável na seção da Evidência 7 — logs do FastAPI comprovando o agendamento e disparo assíncrono de eventos via `BackgroundTasks` sem bloquear a requisição HTTP principal e com higienização de segredos).*
+- **O que mostra:** Log real do FastAPI/Uvicorn gerado pelo smoke test integrado (`scripts/smoke-003.ps1` + túnel ngrok, PR #53), registrando a resposta imediata `POST /api/v1/suporte/testardlq HTTP/1.1 202 Accepted` e a execução assíncrona em `BackgroundTasks` no serviço `app.services.events` (`Iniciando envio de evento ao n8n webhook=turismo-dlq` → `Concluído: evento enviado ao n8n webhook=turismo-dlq status=202`), com `event_id=dfce7a28-31e4-4c77-94ba-cac4e45f6a06` e `trace_id=aeee7e8886e54f458b9ba72e5d138960`, sem expor chaves ou dados sensíveis (IP mascarado como `168.x.x.x`).
 - **Como reproduzir (comando ou passos):** Seguir o roteiro em [`docs/evidencias/smoke-checklist.md`](smoke-checklist.md) executando `scripts/smoke-003.ps1` com `-UvicornLog .\uvicorn.log` para gerar `07-logs-backgroundtasks.log`.
-- **Data/hora:** *(a preencher pelo responsável).*
-- **Arquivo:** `07-logs-backgroundtasks.log` *(pendente em `development`)*.
-- **Observações:** *(a preencher pelo responsável).*
+- **Data/hora:** `2026-12-02 11:34:14 -03:00` (PR #53 mesclado em `2026-12-02T14:44:50Z`).
+- **Arquivo:** [`07-logs-backgroundtasks.log`](07-logs-backgroundtasks.log) (e registro do smoke em [`smoke-003-20261202-113414.log`](smoke-003-20261202-113414.log)).
+- **Observações:** Execução real integrada via túnel ngrok com `15` verificações e `0` falhas no smoke test.
 
 ---
 
