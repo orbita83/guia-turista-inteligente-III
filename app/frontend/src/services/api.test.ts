@@ -7,10 +7,13 @@ import {
   criarViagem,
   listarViagens,
   parseTrip,
+  requestHeaders,
   verificarSaudeApi,
   carregarSessao,
   baixarGpxViagem,
 } from './api';
+import { definirIdiomaAtual, IDIOMA_STORAGE_KEY } from '../hooks/useIdioma';
+import { streamGuiaTuristico } from './streamingGuide';
 
 describe('saúde da API', () => {
   afterEach(() => vi.restoreAllMocks());
@@ -445,5 +448,55 @@ describe('histórico na fronteira HTTP', () => {
     );
 
     await expect(listarViagens()).rejects.toBeInstanceOf(ApiContractError);
+  });
+});
+
+describe('propagação de Accept-Language em chamadas à API e SSE (Issue #13b · T0005)', () => {
+  afterEach(() => {
+    window.localStorage.removeItem(IDIOMA_STORAGE_KEY);
+    definirIdiomaAtual('pt-BR');
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('envia Accept-Language em toda chamada via requestHeaders, request, criarViagem e streamGuiaTuristico', async () => {
+    expect(requestHeaders().get('Accept-Language')).toBe('pt-BR');
+
+    definirIdiomaAtual('ar');
+    expect(requestHeaders().get('Accept-Language')).toBe('ar');
+    expect(document.documentElement.lang).toBe('ar');
+    expect(document.documentElement.dir).toBe('rtl');
+
+    const headersRecebidos: Array<string | null> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const hdrs = new Headers(init?.headers);
+      headersRecebidos.push(hdrs.get('Accept-Language'));
+      return Response.json({
+        usuario: { id: 'v1', nome: 'Visitante', tipo: 'visitante' },
+        google_client_id: '',
+        ufs: ['PI'],
+        viagem: trip,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await carregarSessao();
+    definirIdiomaAtual('en');
+    await criarViagem(form);
+
+    definirIdiomaAtual('hi');
+    await streamGuiaTuristico(
+      {
+        destino: 'Piripiri - PI',
+        dias_estadia: 2,
+      },
+      {
+        onChunk: () => undefined,
+        onDone: () => undefined,
+        onError: () => undefined,
+      },
+    );
+
+    expect(headersRecebidos).toEqual(['ar', 'en', 'hi']);
   });
 });

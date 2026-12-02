@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { ApiError } from '../services/api';
+import { definirIdiomaAtual, IDIOMA_STORAGE_KEY } from '../hooks/useIdioma';
 import { ChatApiError, detectarIdiomaMensagem, enviarMensagem } from '../services/chatApi';
 import type { Itinerary } from '../types/chat';
 import { ChatIA } from './ChatIA';
@@ -37,6 +38,8 @@ const ROTEIRO_EXEMPLO: Itinerary = {
 
 describe('ChatIA e chatApi (Issue #12 · T0016)', () => {
   afterEach(() => {
+    window.localStorage.removeItem(IDIOMA_STORAGE_KEY);
+    definirIdiomaAtual('pt-BR');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -102,8 +105,8 @@ describe('ChatIA e chatApi (Issue #12 · T0016)', () => {
     expect(screen.getByText('Cachoeira do Urubu')).toBeInTheDocument();
 
     const botaoEnvio = screen.getByRole('button', { name: 'Enviar por e-mail / WhatsApp' });
-    expect(botaoEnvio).toBeDisabled();
-    expect(botaoEnvio).toHaveAttribute('title', 'Em breve');
+    expect(botaoEnvio).toBeEnabled();
+    expect(botaoEnvio).toHaveAttribute('title', 'Enviar roteiro');
     expect(screen.getByRole('link', { name: 'Ver rota no Google Maps' })).toHaveAttribute(
       'href',
       ROTEIRO_EXEMPLO.map_url,
@@ -458,5 +461,70 @@ describe('ChatIA e chatApi (Issue #12 · T0016)', () => {
       screen.getByText('Historic center and main landmarks of Parque Nacional de Sete Cidades'),
     ).toBeInTheDocument();
     expect(headersRecebidos).toEqual(['en', 'en', 'en', 'en']);
+  });
+
+  it('renderiza SeletorIdioma com os 8 idiomas nativos, traduz a interface para pt-BR/en/ar (com dir=rtl em ar) e usa interface en para os outros 5 idiomas (Issue #13b)', async () => {
+    const user = userEvent.setup();
+    const headersRecebidos: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const hdrs = new Headers(init?.headers);
+        headersRecebidos.push(hdrs.get('Accept-Language') ?? '');
+        return Response.json({
+          reply: 'Visit Parque Nacional de Sete Cidades and Cachoeira do Urubu in Piripiri!',
+          done: false,
+          itinerary: null,
+        });
+      }),
+    );
+
+    render(<ChatIA />);
+
+    const seletor = screen.getByRole('combobox', { name: 'Idioma' });
+    const opcoes = Array.from(seletor.querySelectorAll('option')).map((opt) => ({
+      value: opt.value,
+      label: opt.textContent,
+    }));
+    expect(opcoes).toEqual([
+      { value: 'pt-BR', label: 'Português' },
+      { value: 'en', label: 'English' },
+      { value: 'es', label: 'Español' },
+      { value: 'fr', label: 'Français' },
+      { value: 'zh-CN', label: '简体中文' },
+      { value: 'hi', label: 'हिन्दी' },
+      { value: 'ar', label: 'العربية' },
+      { value: 'ru', label: 'Русский' },
+    ]);
+
+    // Muda para árabe (ar) -> interface em árabe e dir="rtl"
+    await user.selectOptions(seletor, 'ar');
+    expect(window.localStorage.getItem(IDIOMA_STORAGE_KEY)).toBe('ar');
+    expect(document.documentElement.lang).toBe('ar');
+    expect(document.documentElement.dir).toBe('rtl');
+    expect(
+      screen.getByRole('region', { name: 'مساعد مسار الرحلة بالذكاء الاصطناعي' }),
+    ).toHaveAttribute('dir', 'rtl');
+    expect(screen.getByRole('button', { name: 'إرسال' })).toBeInTheDocument();
+
+    // Muda para hindi (hi) -> interface fica em inglês ('en') e seletor mantém 'hi'
+    await user.selectOptions(screen.getByRole('combobox', { name: 'اللغة' }), 'hi');
+    expect(window.localStorage.getItem(IDIOMA_STORAGE_KEY)).toBe('hi');
+    expect(document.documentElement.lang).toBe('hi');
+    expect(document.documentElement.dir).toBe('ltr');
+    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('hi');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+
+    // Muda para inglês (en) e envia mensagem -> preserva Parque Nacional de Sete Cidades e Cachoeira do Urubu
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'en');
+    const campoMensagemEn = screen.getByLabelText('Message to the assistant');
+    await user.type(campoMensagemEn, 'Plan my itinerary to Piripiri{Enter}');
+    expect(
+      await screen.findByText(
+        /Visit Parque Nacional de Sete Cidades and Cachoeira do Urubu in Piripiri!/i,
+      ),
+    ).toBeInTheDocument();
+    expect(headersRecebidos).toContain('en');
   });
 });
