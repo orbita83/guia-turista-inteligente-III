@@ -140,7 +140,10 @@ export function RoteiroResult({
   const [filtroAtrativo, setFiltroAtrativo] = useState<FiltroAtrativo>('todos');
 
   // Atrativos do destino
-  const todosAtrativos = useMemo(() => viagem.atrativos ?? [], [viagem.atrativos]);
+  const todosAtrativos = useMemo(
+    () => viagem.atrativosFonte === 'guia_regional' ? [] : viagem.atrativos ?? [],
+    [viagem.atrativos, viagem.atrativosFonte],
+  );
 
   // Estatísticas de visita
   const totalAtrativos = todosAtrativos.length;

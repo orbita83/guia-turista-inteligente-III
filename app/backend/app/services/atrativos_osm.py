@@ -18,7 +18,7 @@ def _query(city: str, state: str) -> str:
     """Seleciona primeiro o estado e então a área municipal, nunca um raio arbitrário."""
     quoted_city = json.dumps(city, ensure_ascii=False)
     quoted_state = json.dumps(state, ensure_ascii=False)
-    if state == "Distrito Federal" or city.strip().casefold() in {"brasília", "brasilia"}:
+    if state == "Distrito Federal":
         return (
             '[out:json][timeout:5];'
             f'area["boundary"="administrative"]["admin_level"="4"]["name"={quoted_state}]->.municipio;'

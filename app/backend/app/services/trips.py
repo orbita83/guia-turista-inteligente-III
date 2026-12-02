@@ -17,7 +17,6 @@ from app.schemas.roteiros import AjusteRelevo
 from app.services.altimetria_service import obter_perfil_topografico
 from app.services.atrativos import (
     atrativos_por_destino,
-    atrativos_por_uf,
     enriquecer_viagem_legada,
 )
 from app.services.atrativos_osm import buscar_atrativos_osm
@@ -161,11 +160,6 @@ async def plan_trip(
         return await get_weather(client, latitude_destination, longitude_destination)
 
     local_attractions = atrativos_por_destino(destination_city, destination_state)
-    if not local_attractions and destination_name:
-        res_city, sep, res_uf = destination_name.rpartition(" - ")
-        if sep:
-            local_attractions = atrativos_por_destino(res_city, res_uf)
-
     async def measured_attractions() -> tuple[list[dict[str, Any]], str, str]:
         if local_attractions and any(item.get("categoria") == "gastronomia" for item in local_attractions):
             return local_attractions, "disponivel", "catalogo_local"
@@ -176,20 +170,12 @@ async def plan_trip(
         additions = [item for item in mapped if item["nome"].casefold() not in existing_names]
         combined = local_attractions + additions
         if combined:
-            if not any(item.get("categoria") == "gastronomia" for item in combined):
-                regional = atrativos_por_uf(destination_state)
-                reg_gastro = [item for item in regional if item.get("categoria") == "gastronomia"]
-                if reg_gastro:
-                    combined = combined + reg_gastro
             source = (
                 "catalogo_local+openstreetmap" if local_attractions and additions
                 else "catalogo_local" if local_attractions
                 else "openstreetmap"
             )
             return combined, "disponivel", source
-        regional = atrativos_por_uf(destination_state)
-        if regional:
-            return regional, "disponivel", "guia_regional"
         return [], mapped_status, "openstreetmap"
 
     local_timer.pause()

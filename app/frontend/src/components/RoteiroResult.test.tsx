@@ -50,6 +50,13 @@ describe('RoteiroResult (Tópico 3.5: Clima, Guia em Streaming e Atrativos)', ()
     vi.restoreAllMocks();
   });
 
+  it('não mostra locais de uma fonte regional como pertencentes ao destino', () => {
+    render(<RoteiroResult viagem={{ ...mockViagem, destino: 'Outro município - BA', atrativosFonte: 'guia_regional' }} />);
+    expect(screen.queryByRole('heading', { name: 'Pelourinho' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Acarajé Completo com Vatapá' })).not.toBeInTheDocument();
+    expect(screen.getByText('Ainda não há atrativos catalogados para Outro município - BA.')).toBeInTheDocument();
+  });
+
   it('renderiza o banner meteorológico com métricas do destino e selo Open-Meteo', async () => {
     render(<RoteiroResult viagem={mockViagem} />);
 
