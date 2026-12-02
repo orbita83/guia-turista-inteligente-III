@@ -158,3 +158,38 @@ def test_erros_422_usam_mensagem_fixa_sem_texto_tecnico(
     )
     assert visita.status_code == 422
     assert visita.json() == {"detail": MENSAGEM_FALHA_GENERICA}
+
+
+@pytest.mark.parametrize(
+    ("campos", "campo_rejeitado"),
+    [
+        ({"destino": "<b></b>"}, "destino"),
+        ({"destino": "javascript:alert(1)"}, "destino"),
+        ({"destino": RLO}, "destino"),
+        ({"destino": chr(0x07)}, "destino"),
+        ({"destino": "Recife", "estilo_viagem": "<i></i>"}, "estilo_viagem"),
+        ({"destino": "Recife", "atrativos": ["Marco Zero", "javascript:alert(1)"]}, 1),
+        ({"destino": "Recife", "gastronomia": [ZWSP]}, 0),
+    ],
+)
+def test_stream_guia_rejeita_texto_invalido_sem_voltar_ao_bruto(
+    client: TestClient, campos: dict[str, Any], campo_rejeitado: str | int
+) -> None:
+    _usuario_visitante(client)
+    resposta = client.post("/api/v1/roteiros/stream-guia", json=campos)
+    assert resposta.status_code == 422
+    erro = resposta.json()["detail"][0]
+    assert erro["loc"][-1] == campo_rejeitado
+    assert MENSAGEM_TEXTO_INVALIDO in erro["msg"]
+    _sem_dado_tecnico(resposta)
+
+
+def test_stream_guia_limpa_texto_livre_e_preserva_acentos() -> None:
+    from app.schemas.streaming import GuideStreamRequest
+
+    payload = GuideStreamRequest(
+        destino=f"<i>São{RLO} Luís</i>{chr(0x07)}",
+        atrativos=["Café 3 Corações — 24h", "Restaurante O'Neill & Cia"],
+    )
+    assert payload.destino == "São Luís"
+    assert payload.atrativos == ["Café 3 Corações — 24h", "Restaurante O'Neill & Cia"]
