@@ -21,9 +21,9 @@
 | Workflow | Caminho do JSON | Dono | Status em `development` |
 | --- | --- | --- | --- |
 | **DLQ → Alerta no Telegram** | [`docs/n8n/turismo-dlq.json`](../n8n/turismo-dlq.json) | P2 — Mailson | ☑ Entregue (PR #26) |
-| **ChatOps de Suporte no Telegram** | `docs/n8n/turismo-chatops.json` | P2 — Mailson | ☐ Pendente (PR #41 em revisão) |
+| **ChatOps de Suporte no Telegram** | [`docs/n8n/turismo-chatops.json`](../n8n/turismo-chatops.json) | P2 — Mailson | ☑ Entregue (PR #41) |
 | **Despacho de Roteiro por E-mail** | [`docs/n8n/turismo-despachar-roteiro.json`](../n8n/turismo-despachar-roteiro.json) | P5 — Cássio | ☑ Entregue (PR #25) |
-| **Consulta de Clima (bônus)** | `docs/n8n/turismo-clima.json` | P5 — Cássio | ☐ Pendente / Opcional (Issue #16) |
+| **Consulta de Clima (bônus)** | `docs/n8n/turismo-clima.json` | P5 — Cássio | ☐ Opcional (Issue #16 / PR #48 em rascunho) |
 
 ---
 
@@ -34,12 +34,12 @@
 | **1a** | Workflows ativos no n8n — DLQ e ChatOps (P2) | P2 — Mailson | [`01a-workflows-p2-n8n.png`](01a-workflows-p2-n8n.png) | ☑ Entregue |
 | **1b** | Workflows ativos no n8n — Despacho por e-mail (P5) | P5 — Cássio | [`01b-workflows-p5-n8n.png`](01b-workflows-p5-n8n.png) | ☑ Entregue |
 | **2** | Alerta da DLQ recebido no grupo técnico do Telegram | P2 — Mailson | [`02-alerta-dlq-telegram.png`](02-alerta-dlq-telegram.png) | ☑ Entregue |
-| **3** | ChatOps do bot de suporte no Telegram | P2 — Mailson | `03-chatops-telegram.png` | ☐ Pendente (PR #41) |
+| **3** | ChatOps do bot de suporte no Telegram | P2 — Mailson | [`03-chatops-telegram.png`](03-chatops-telegram.png) | ☑ Entregue |
 | **4** | Pop-up acessível de posto ANP no mapa da rota | P3 — Vitor | [`04-popup-posto-anp.png`](04-popup-posto-anp.png) | ☑ Entregue |
 | **5** | Chat multilíngue com IA (inglês + idioma de outro alfabeto) | P4 — Alisson | [`05-chat-multilingue.png`](05-chat-multilingue.png) | ☑ Entregue |
 | **6** | Roteiro de viagem recebido por e-mail | P5 — Cássio | [`06-roteiro-recebido.png`](06-roteiro-recebido.png) · [`06-roteiro-recebido.md`](06-roteiro-recebido.md) | ☑ Entregue |
-| **7** | Logs de execução assíncrona com `BackgroundTasks` | P1 — Mateus | `07-logs-backgroundtasks.log` | ☐ Pendente (Issue #20) |
-| **8** *(extra)* | Resposta do workflow de clima (bônus) | P5 — Cássio | `08-clima-resposta.png` | ☐ Opcional (Issue #16) |
+| **7** | Logs de execução assíncrona com `BackgroundTasks` | P1 — Mateus | `07-logs-backgroundtasks.log` | ☐ Pendente (Issue #20 — aguarda execução do smoke) |
+| **8** *(extra)* | Resposta do workflow de clima (bônus) | P5 — Cássio | `08-clima-resposta.png` | ☐ Opcional (Issue #16 / PR #48) |
 
 ---
 
@@ -48,7 +48,7 @@
 ### Evidência 1a — Workflows ativos no n8n (P2 · DLQ e ChatOps)
 
 - **Dono:** Pessoa 2 — Mailson (`@MailsonSousa88`)
-- **O que mostra:** Fluxo do workflow `turismo-dlq` (#6 / `T0008`) importado e configurado no n8n Cloud (`Webhook → Config → Deduplicar event_id → Formatar alerta MarkdownV2 → Enviar alerta Telegram → Registrar event_id`), sem credenciais ou segredos expostos. *(Nota: será atualizada no PR #41 para exibir também `turismo-chatops` lado a lado).*
+- **O que mostra:** Fluxo do workflow `turismo-dlq` (#6 / `T0008`) importado e configurado no n8n Cloud (`Webhook → Config → Deduplicar event_id → Formatar alerta MarkdownV2 → Enviar alerta Telegram → Registrar event_id`), sem credenciais ou segredos expostos. O segundo workflow de P2 (`turismo-chatops`) foi entregue no PR #41 ([`docs/n8n/turismo-chatops.json`](../n8n/turismo-chatops.json)) e validado na Evidência 3.
 - **Como reproduzir (comando ou passos):**
   1. Importar [`docs/n8n/turismo-dlq.json`](../n8n/turismo-dlq.json) no n8n Cloud.
   2. Associar as credenciais `cred-webhook-header` no nó `Webhook` e `cred-telegram` no nó `Enviar alerta Telegram`.
@@ -97,12 +97,16 @@
 ### Evidência 3 — ChatOps no Telegram
 
 - **Dono:** Pessoa 2 — Mailson (`@MailsonSousa88`)
-- **Status:** ☐ Pendente (aguardando merge do PR #41 — `feat/003-n8n-chatops`).
-- **O que mostra:** *(a preencher pelo responsável na seção da Evidência 3 — interação com os comandos `/status`, `/uptime`, `/telemetria`, `/testardlq` e `/ajuda` no Telegram).*
-- **Como reproduzir (comando ou passos):** *(a preencher pelo responsável).*
-- **Data/hora:** *(a preencher pelo responsável).*
-- **Arquivo:** `03-chatops-telegram.png` *(pendente em `development`)*.
-- **Observações:** *(indicar `[LOCAL]` caso algum comando utilize stub/mock local).*
+- **O que mostra:** Painel consolidado com 6 capturas reais no Telegram (`@GuiaTuristaSuporteBot`) integrado ao n8n Cloud e ao backend FastAPI, comprovando os 4 comandos tratados pelo workflow (`/status`, `/uptime`, `/telemetria` e `/testardlq` com disparo do alerta `[TESTE]` na DLQ), o retorno da mensagem de ajuda para textos fora desses comandos (ex.: `oi`) e o silêncio em chat privado fora do grupo técnico autorizado.
+- **Como reproduzir (comando ou passos):**
+  1. Importar [`docs/n8n/turismo-chatops.json`](../n8n/turismo-chatops.json) no n8n Cloud, associar `cred-telegram` e `cred-support-key` e configurar `<TELEGRAM_SUPPORT_CHAT_ID>` e `<BACKEND_BASE_URL>` (via túnel seguro `scripts/tunel.ps1`).
+  2. Enviar `/status`, `/uptime`, `/telemetria`, `/testardlq` e um texto genérico (`oi`) no grupo técnico autorizado do Telegram.
+  3. Enviar `/start` e `/status` em chat privado com o bot para confirmar que origens fora do grupo autorizado são ignoradas sem resposta.
+- **Data/hora:** `2026-11-27T17:47Z` (PR #41 mesclado em `2026-12-01T19:36:01Z`).
+- **Arquivo:** [`03-chatops-telegram.png`](03-chatops-telegram.png)
+- **Observações:** Execução real ponta a ponta (Telegram → n8n Cloud → FastAPI), com `trace_id` `4d30e205701b4940b041b9db184bbcf9` no teste da DLQ e sem exposição de chaves ou IDs sensíveis.
+
+![Evidência 3 — ChatOps no Telegram](03-chatops-telegram.png)
 
 ---
 
@@ -156,9 +160,9 @@
 ### Evidência 7 — Logs de execução assíncrona com `BackgroundTasks`
 
 - **Dono:** Pessoa 1 — Mateus (`@MateusARJ`)
-- **Status:** ☐ Pendente (aguardando execução do smoke test integrado — Issue #20 / `T0019`).
+- **Status:** ☐ Pendente (script `scripts/smoke-003.ps1` e checklist [`smoke-checklist.md`](smoke-checklist.md) entregues no PR #50; aguarda execução do smoke test integrado da Issue #20 / `T0019`).
 - **O que mostra:** *(a preencher pelo responsável na seção da Evidência 7 — logs do FastAPI comprovando o agendamento e disparo assíncrono de eventos via `BackgroundTasks` sem bloquear a requisição HTTP principal e com higienização de segredos).*
-- **Como reproduzir (comando ou passos):** *(a preencher pelo responsável — execução de `scripts/smoke-003.ps1`).*
+- **Como reproduzir (comando ou passos):** Seguir o roteiro em [`docs/evidencias/smoke-checklist.md`](smoke-checklist.md) executando `scripts/smoke-003.ps1` com `-UvicornLog .\uvicorn.log` para gerar `07-logs-backgroundtasks.log`.
 - **Data/hora:** *(a preencher pelo responsável).*
 - **Arquivo:** `07-logs-backgroundtasks.log` *(pendente em `development`)*.
 - **Observações:** *(a preencher pelo responsável).*

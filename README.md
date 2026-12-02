@@ -101,4 +101,3 @@ Para clonar o repositório oficial desta entrega (Spec 003):
 git clone https://github.com/orbita83/guia-turista-inteligente-III.git
 cd guia-turista-inteligente-III
 ```
-
