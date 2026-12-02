@@ -131,7 +131,7 @@ def test_limites_roteiro(cliente: Any, pedido: dict[str, Any], excesso: str) -> 
     elif excesso == "infinito":
         itinerary["distance_km"] = "Infinity"
     else:
-        itinerary["days"][0]["activities"][0]["description"] = "a" * 501
+        itinerary["days"][0]["activities"][0]["description"] = "a" * 20_001
     assert cliente[0].post(URL, json=pedido).status_code == 422
     assert cliente[2] == []
 
@@ -266,3 +266,38 @@ async def test_http_202_entregue_antes_do_publicador_de_cinco_segundos(
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         despacho.limpar_rate_limit_despacho()
+
+
+def test_saved_guide_is_complete_and_not_duplicated():
+    guide = "📍 Pontos turísticos\n" + "História e cultura local. " * 30 + "\n🍽️ Culinária\nQueijos artesanais completos.\n💡 Dica de ouro\nConfirme a previsão."
+    itinerary = viagem_para_itinerary({"id":"complete","origem":"Abadiânia - GO","destino":"Abaeté - MG","dicas_destino":guide})
+    assert len(guide) > 500
+    assert itinerary.summary == guide
+    assert itinerary.days[0].activities == []
+
+
+def test_saved_attraction_description_is_not_truncated():
+    description = "Descrição da visita. " * 30 + "Final preservado."
+    itinerary = viagem_para_itinerary({"id":"full","origem":"A","destino":"B","atrativos":[{"nome":"Museu","descricao":description}]})
+    assert itinerary.days[0].activities[0].description == description
+
+
+@pytest.mark.parametrize("field", ["summary", "description"])
+def test_dispatch_long_text_boundaries(cliente: Any, pedido: dict[str, Any], field: str) -> None:
+    client, _, captured = cliente
+    target = pedido["itinerary"] if field == "summary" else pedido["itinerary"]["days"][0]["activities"][0]
+    target[field] = "😀" * 20_000
+    assert client.post(URL, json=pedido).status_code == 202
+    assert captured
+    target[field] += "a"
+    assert client.post(URL, json=pedido).status_code == 422
+
+
+def test_saved_texts_are_bounded_before_event_creation() -> None:
+    itinerary = viagem_para_itinerary({
+        "id": "bounded", "origem": "A", "destino": "B",
+        "dicas_destino": "g" * 20_001,
+        "atrativos": [{"nome": "Museu", "descricao": "d" * 20_001}],
+    })
+    assert itinerary.summary == "g" * 20_000
+    assert itinerary.days[0].activities[0].description == "d" * 20_000

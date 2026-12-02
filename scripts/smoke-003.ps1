@@ -106,6 +106,8 @@ function Ocultar([string] $texto) {
         $valorCookie = ($SessionCookie.Split('=', 2) | Select-Object -Last 1).Trim()
         if ($valorCookie) { $saida = $saida.Replace($valorCookie, '<cookie>') }
     }
+    # IPs (pelo túnel, o uvicorn registra o IP público de quem chamou): mantém só o 1º octeto.
+    $saida = [regex]::Replace($saida, '\b(?!127\.)(\d{1,3})\.\d{1,3}\.\d{1,3}\.\d{1,3}\b', '$1.x.x.x')
     # E-mails: mantém a primeira letra e o domínio.
     return [regex]::Replace($saida, '([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})', '$1***@$2')
 }
@@ -146,10 +148,15 @@ function Invoke-Http {
         [string] $CorpoJson,
         $Sessao
     )
+    # O ngrok gratuito responde 200 com uma página HTML de aviso a clientes com cara de navegador
+    # (o Invoke-WebRequest se apresenta como "Mozilla/5.0 ... WindowsPowerShell"). Esse cabeçalho
+    # pula o aviso; o Cloudflare e o backend o ignoram.
+    $todosCabecalhos = @{ 'ngrok-skip-browser-warning' = '1' }
+    foreach ($nome in $Cabecalhos.Keys) { $todosCabecalhos[$nome] = $Cabecalhos[$nome] }
     $parametros = @{
         Method          = $Metodo
         Uri             = $Url
-        Headers         = $Cabecalhos
+        Headers         = $todosCabecalhos
         UseBasicParsing = $true
         TimeoutSec      = 30
     }
@@ -266,7 +273,24 @@ if ($UvicornLog -and $traceDlq) {
     if (Test-Path -LiteralPath $UvicornLog) {
         # O envio acontece em BackgroundTasks, depois da resposta: dá tempo ao log.
         Start-Sleep -Seconds 3
-        $todas = @(Get-Content -LiteralPath $UvicornLog -Encoding UTF8)
+        # O log pode vir em UTF-16 (*> do Windows PowerShell), UTF-8 ou na página ANSI (cp1252,
+        # quando o Python grava redirecionado): com BOM, o Get-Content detecta; sem BOM, tenta
+        # UTF-8 estrito e cai para ANSI, para não gravar "Conclu�do" na evidência.
+        # O uvicorn ainda está gravando: abrir com FileShare.ReadWrite (ReadAllBytes falharia).
+        $fluxo = New-Object System.IO.FileStream((Resolve-Path -LiteralPath $UvicornLog).ProviderPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $memoria = New-Object System.IO.MemoryStream
+            $fluxo.CopyTo($memoria)
+            $bytes = $memoria.ToArray()
+        } finally { $fluxo.Dispose() }
+        $temBom = $bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) -or ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF))
+        if ($temBom) {
+            $todas = @(Get-Content -LiteralPath $UvicornLog)
+        } else {
+            try { $texto = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($bytes) }
+            catch { $texto = [System.Text.Encoding]::Default.GetString($bytes) }
+            $todas = @($texto -split "`r?`n")
+        }
         $indices = @(for ($i = 0; $i -lt $todas.Count; $i++) {
                 if ($todas[$i].Contains($traceDlq)) {
                     # Log quebrado pelo console (*> no PowerShell): inclui o início do registro.

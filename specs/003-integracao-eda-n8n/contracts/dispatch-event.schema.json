@@ -35,7 +35,7 @@
         "destination": { "type": "string", "examples": ["Piripiri - PI"] },
         "distance_km": { "type": ["number", "null"] },
         "duration_min": { "type": ["number", "null"] },
-        "summary": { "type": ["string", "null"] },
+        "summary": { "type": ["string", "null"], "maxLength": 20000 },
         "days": {
           "type": "array",
           "minItems": 1,
@@ -52,7 +52,7 @@
                   "properties": {
                     "time": { "type": ["string", "null"], "examples": ["09:00"] },
                     "title": { "type": "string" },
-                    "description": { "type": ["string", "null"] }
+                    "description": { "type": ["string", "null"], "maxLength": 20000 }
                   }
                 }
               }
