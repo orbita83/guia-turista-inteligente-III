@@ -54,8 +54,12 @@ mascarados. O script sai com código `1` se algum passo falhar.
 | 6 | `POST /api/v1/despacho/roteiro` → `202 {trace_id}` | e-mail na caixa | `06-roteiro-recebido.png` (P5) |
 | 7 | falha real → `500` só com `{detail, trace_id}`, sem stack | alerta da DLQ no Telegram | log do smoke |
 
-Evidências tiradas pelos donos, **com o mesmo roteiro de teste**: 1 (P2 e P5), 2 (P2), 3 (P2),
-4 (P3), 5 (P4), 6 (P5), 7 (P1).
+Atenção: a coluna "Passo" usa a numeração dos passos do script; a lista abaixo usa a
+numeração das **evidências** da MATRIZ §7 (arquivos `01-...` a `07-...`), que é outra.
+
+Evidências tiradas pelos donos, **com o mesmo roteiro de teste** (número da evidência → dono):
+evidência 1 (P2 e P5), evidência 2 (P2), evidência 3 (P2), evidência 4 (P3), evidência 5 (P4),
+evidência 6 (P5), evidência 7 (P1).
 
 ## 4. Regras
 
@@ -66,7 +70,8 @@ Evidências tiradas pelos donos, **com o mesmo roteiro de teste**: 1 (P2 e P5), 
   backend volta a ler a URL real do `.env`. Confira no log do uvicorn a frase
   `Modo local (N8N_WEBHOOK_BASE_URL vazia)` antes de rodar com `-Local`.
 - No passo 2, sem túnel, `/metrics` e `/docs` respondem `200` em `APP_ENV=local`: o script marca
-  `AVISO`, não `OK`. O passo só vale pela URL do túnel.
+  `AVISO`, não `OK`. O passo só vale pela URL do túnel. Só `401`, `403` e `404` contam como
+  bloqueio; sem resposta (túnel caído, URL errada) ou `5xx` é `FALHOU`, porque não prova nada.
 - Defeito achado aqui vira issue/PR do dono do arquivo (MATRIZ §3), não correção no smoke.
 - Grave um vídeo curto (≤ 3 min) do fluxo todo como plano B.
 - Se faltar tempo: passos 3, 5 e 6 (evidências 2, 3 e 6).

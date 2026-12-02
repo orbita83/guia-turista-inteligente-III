@@ -95,8 +95,17 @@ $resultados = New-Object System.Collections.Generic.List[object]
 function Ocultar([string] $texto) {
     if ($null -eq $texto) { return '' }
     $saida = $texto.Replace($SupportKey, '***')
-    if (-not $Local -and $BaseUrl -match '^https?://') { $saida = $saida.Replace($BaseUrl, '<BASE_URL>') }
-    if ($SessionCookie) { $saida = $saida.Replace($SessionCookie, '<cookie>') }
+    if (-not $Local -and $BaseUrl -match '^https?://') {
+        $saida = $saida.Replace($BaseUrl, '<BASE_URL>')
+        # Mensagens de erro de conexão citam só o host do túnel.
+        $hostTunel = ([Uri]$BaseUrl).Host
+        if ($hostTunel) { $saida = [regex]::Replace($saida, [regex]::Escape($hostTunel), '<tunel>', 'IgnoreCase') }
+    }
+    if ($SessionCookie) {
+        $saida = $saida.Replace($SessionCookie, '<cookie>')
+        $valorCookie = ($SessionCookie.Split('=', 2) | Select-Object -Last 1).Trim()
+        if ($valorCookie) { $saida = $saida.Replace($valorCookie, '<cookie>') }
+    }
     # E-mails: mantém a primeira letra e o domínio.
     return [regex]::Replace($saida, '([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\.[A-Za-z]{2,})', '$1***@$2')
 }
@@ -189,7 +198,8 @@ function Confirmar([string] $passo, [string] $pergunta) {
         Registrar $passo 'PENDENTE' "confirmação manual: $pergunta"
         return
     }
-    $resposta = Read-Host "$pergunta (s/n)"
+    # A pergunta aparece no terminal (e em gravações de tela): mascara antes.
+    $resposta = Read-Host "$(Ocultar $pergunta) (s/n)"
     if ($resposta -match '^(s|sim|y|yes)$') {
         Registrar $passo 'OK (manual)' $pergunta
     } else {
@@ -219,12 +229,17 @@ else { Registrar '1. /healthz' 'FALHOU' "esperado 200, veio $(Descrever $r)" }
 foreach ($caminho in @('/metrics', '/circuits', '/docs', '/openapi.json', '/api/v1/operacao/telemetria')) {
     $r = Invoke-Http GET "$BaseUrl$caminho"
     $passo = "2. $caminho bloqueado"
-    if ($r.Status -ne 200) {
+    # Só uma recusa explícita prova o bloqueio. Sem resposta ou 5xx não provam nada.
+    if ($r.Status -in @(401, 403, 404)) {
         Registrar $passo 'OK' (Descrever $r)
-    } elseif ($Local) {
+    } elseif ($r.Status -eq 0) {
+        Registrar $passo 'FALHOU' "$(Descrever $r): sem resposta, não dá para afirmar o bloqueio"
+    } elseif ($r.Status -eq 200 -and $Local) {
         Registrar $passo 'AVISO' "HTTP 200 sem túnel; o passo 2 só vale pela URL do túnel (ou APP_ENV=production para /docs)"
-    } else {
+    } elseif ($r.Status -eq 200) {
         Registrar $passo 'FALHOU' 'HTTP 200: a rota está exposta'
+    } else {
+        Registrar $passo 'FALHOU' "esperado 401, 403 ou 404, veio $(Descrever $r)"
     }
 }
 
@@ -235,7 +250,9 @@ $json = Ler-Json $r.Corpo
 $requestId = Ler-Cabecalho $r.Cabecalhos 'X-Request-ID'
 if ($r.Status -eq 202 -and (Tem-Propriedade $json 'trace_id') -and $json.scheduled -eq $true) {
     $traceDlq = [string]$json.trace_id
-    if ($requestId -and $requestId -ne $traceDlq) {
+    if (-not $requestId) {
+        Registrar '3. /testardlq' 'FALHOU' "resposta sem X-Request-ID; não dá para conferir o trace_id ($traceDlq)"
+    } elseif ($requestId -ne $traceDlq) {
         Registrar '3. /testardlq' 'FALHOU' "trace_id ($traceDlq) diferente de X-Request-ID ($requestId)"
     } else {
         Registrar '3. /testardlq' 'OK' "HTTP 202 trace_id=$traceDlq"
@@ -304,6 +321,7 @@ if (-not $Email) {
 } else {
     $sessao = New-Object Microsoft.PowerShell.Commands.WebRequestSession
     $corpo = $null
+    $podeDespachar = $true
     if ($TripId -and $SessionCookie) {
         $partes = $SessionCookie.Split('=', 2)
         if ($partes.Count -ne 2) { throw '-SessionCookie deve ter o formato nome=valor.' }
@@ -314,7 +332,9 @@ if (-not $Email) {
     } else {
         $login = Invoke-Http POST "$AppUrl/api/v1/auth/visitor" @{} $null $sessao
         if ($login.Status -ne 200) {
-            Registrar '6. sessão de visitante' 'FALHOU' "esperado 200, veio $(Descrever $login)"
+            # Sem sessão o despacho daria só um 401 repetido: não tenta.
+            Registrar '6. sessão de visitante' 'FALHOU' "esperado 200, veio $(Descrever $login); despacho não tentado"
+            $podeDespachar = $false
         }
         $corpo = @{
             channel   = 'email'
@@ -330,9 +350,13 @@ if (-not $Email) {
         }
         $origem = 'roteiro de teste [TESTE] (sem -TripId/-SessionCookie)'
     }
-    $r = Invoke-Http POST "$AppUrl/api/v1/despacho/roteiro" @{ 'Accept-Language' = 'pt-BR' } ($corpo | ConvertTo-Json -Depth 10 -Compress) $sessao
-    $json = Ler-Json $r.Corpo
-    if ($r.Status -eq 202 -and (Tem-Propriedade $json 'trace_id')) {
+    if ($podeDespachar) {
+        $r = Invoke-Http POST "$AppUrl/api/v1/despacho/roteiro" @{ 'Accept-Language' = 'pt-BR' } ($corpo | ConvertTo-Json -Depth 10 -Compress) $sessao
+        $json = Ler-Json $r.Corpo
+    }
+    if (-not $podeDespachar) {
+        # Falha já registrada na sessão de visitante.
+    } elseif ($r.Status -eq 202 -and (Tem-Propriedade $json 'trace_id')) {
         Registrar '6. despacho' 'OK' "HTTP 202 trace_id=$($json.trace_id) ($origem)"
         Confirmar '6. e-mail recebido' "O e-mail do roteiro chegou à caixa de ${Email}?"
     } else {
@@ -350,7 +374,7 @@ if (-not $FalhaPath) {
     $requestId = Ler-Cabecalho $r.Cabecalhos 'X-Request-ID'
     $vazaTecnico = $r.Corpo -match 'Traceback|stack|Exception|Error\b'
     if ($r.Status -eq 500 -and ($chaves -join ',') -eq 'detail,trace_id' -and -not $vazaTecnico -and
-        (-not $requestId -or $requestId -eq [string]$json.trace_id)) {
+        $requestId -and $requestId -eq [string]$json.trace_id) {
         Registrar '7. falha real' 'OK' "HTTP 500 {detail, trace_id} trace_id=$($json.trace_id)"
         Confirmar '7. alerta DLQ da falha real' "O alerta da DLQ com trace_id=$($json.trace_id) chegou ao Telegram?"
     } else {
