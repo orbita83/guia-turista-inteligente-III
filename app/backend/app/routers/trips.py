@@ -157,6 +157,7 @@ async def create_trip(
         _active_requests.add(key)
         _recent_requests[key] = now
 
+    idioma = resolver_idioma_seguro(request.headers.get("accept-language"))
     try:
         form = payload.model_dump(exclude_none=True)
         planning = asyncio.create_task(
@@ -172,6 +173,7 @@ async def create_trip(
                 overpass_url=settings.overpass_url,
                 circuit_breakers=circuit_breakers,
                 persist=False,
+                accept_language=idioma,
             )
         )
         disconnect = asyncio.create_task(_wait_for_disconnect(request))

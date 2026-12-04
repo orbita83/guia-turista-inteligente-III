@@ -61,27 +61,157 @@ def clean_guide_text(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _fallback_guide(destination: str) -> str:
-    local = clean_guide_text(destination).strip() or "o destino escolhido"
+_GUIDE_SECTION_TITLES: dict[str, tuple[str, str, str]] = {
+    "pt-BR": ("📍 Pontos turísticos", "🍽️ Culinária", "💡 Dica de ouro"),
+    "en": ("📍 Attractions", "🍽️ Cuisine", "💡 Golden tip"),
+    "es": ("📍 Lugares de interés", "🍽️ Gastronomía", "💡 Consejo de oro"),
+    "fr": ("📍 Sites touristiques", "🍽️ Gastronomie", "💡 Conseil en or"),
+    "zh-CN": ("📍 旅游景点", "🍽️ 美食推荐", "💡 实用贴士"),
+    "hi": ("📍 दर्शनीय स्थल", "🍽️ स्थानीय भोजन", "💡 महत्वपूर्ण सुझाव"),
+    "ar": ("📍 المعالم السياحية", "🍽️ المأكولات المحلية", "💡 نصيحة ذهبية"),
+    "ru": ("📍 Достопримечательности", "🍽️ Кухня", "💡 Полезный совет"),
+}
+
+_FALLBACK_GUIDE_TEMPLATES: dict[str, dict[str, str]] = {
+    "pt-BR": {
+        "default_dest": "o destino escolhido",
+        "header": "🧭 Guia de contingência para {local}",
+        "subtitle": "Sugestões gerais para planejar sua visita.",
+        "sec1": (
+            "Consulte o posto de turismo ou o portal oficial do destino e escolha "
+            "atrações próximas entre si. Confirme acesso e horários antes de sair."
+        ),
+        "sec2": (
+            "Pesquise a gastronomia regional e peça indicações de pratos locais. "
+            "Confira o cardápio, os preços e ingredientes antes de pedir."
+        ),
+        "sec3": (
+            "Dados de clima indisponíveis nesta resposta. Consulte a previsão "
+            "antes de definir vestuário e horários, e confirme o transporte local."
+        ),
+    },
+    "en": {
+        "default_dest": "your chosen destination",
+        "header": "🧭 Contingency guide for {local}",
+        "subtitle": "General suggestions to help plan your visit.",
+        "sec1": (
+            "Check the tourist office or official destination portal and choose "
+            "nearby attractions. Confirm access and opening hours before leaving."
+        ),
+        "sec2": (
+            "Explore regional cuisine and ask for local dish recommendations. "
+            "Check the menu, prices, and ingredients before ordering."
+        ),
+        "sec3": (
+            "Weather data is unavailable in this response. Check the forecast "
+            "before choosing clothing and schedules, and confirm local transport."
+        ),
+    },
+    "es": {
+        "default_dest": "el destino elegido",
+        "header": "🧭 Guía de contingencia para {local}",
+        "subtitle": "Sugerencias generales para planificar tu visita.",
+        "sec1": (
+            "Consulta la oficina de turismo o el portal oficial del destino y elige "
+            "atractivos cercanos entre sí. Confirma acceso y horarios antes de salir."
+        ),
+        "sec2": (
+            "Explora la gastronomía regional y pide recomendaciones de platos locales. "
+            "Revisa la carta, los precios y los ingredientes antes de pedir."
+        ),
+        "sec3": (
+            "Datos meteorológicos no disponibles en esta respuesta. Consulta el pronóstico "
+            "antes de definir vestimenta y horarios, y confirma el transporte local."
+        ),
+    },
+    "fr": {
+        "default_dest": "la destination choisie",
+        "header": "🧭 Guide de secours pour {local}",
+        "subtitle": "Suggestions générales pour préparer votre visite.",
+        "sec1": (
+            "Consultez l'office de tourisme ou le portail officiel de la destination et "
+            "choisissez des sites proches. Vérifiez l'accès et les horaires avant de partir."
+        ),
+        "sec2": (
+            "Découvrez la cuisine régionale et demandez des spécialités locales. "
+            "Vérifiez la carte, les prix et les ingrédients avant de commander."
+        ),
+        "sec3": (
+            "Données météo indisponibles dans cette réponse. Consultez les prévisions "
+            "avant de choisir vos tenues et horaires, et confirmez les transports locaux."
+        ),
+    },
+    "zh-CN": {
+        "default_dest": "所选目的地",
+        "header": "🧭 {local} 备用旅游指南",
+        "subtitle": "用于规划行程的通用建议。",
+        "sec1": "请查询当地旅游咨询处或官方平台，选择相近景点，并在出发前确认交通与开放时间。",
+        "sec2": "了解当地特色美食并向当地人咨询推荐菜肴，点餐前请确认菜单、价格与食材。",
+        "sec3": "本回复暂未获取天气数据。出发前请查看天气预报以安排着装与时间，并确认当地交通。",
+    },
+    "hi": {
+        "default_dest": "चुना गया गंतव्य",
+        "header": "🧭 {local} के लिए वैकल्पिक यात्रा मार्गदर्शिका",
+        "subtitle": "आपकी यात्रा की योजना के लिए सामान्य सुझाव।",
+        "sec1": "पर्यटन कार्यालय या आधिकारिक पोर्टल देखें, पास के आकर्षण चुनें और निकलने से पहले समय की पुष्टि करें।",
+        "sec2": "क्षेत्रीय व्यंजनों के बारे में जानें और स्थानीय पकवानों की सलाह लें; ऑर्डर करने से पहले मेनू और कीमतें जांचें।",
+        "sec3": "इस उत्तर में मौसम डेटा उपलब्ध नहीं है। कपड़े और समय तय करने से पहले मौसम पूर्वानुमान और स्थानीय परिवहन की पुष्टि करें।",
+    },
+    "ar": {
+        "default_dest": "الوجهة المختارة",
+        "header": "🧭 دليل احتياطي لوجهة {local}",
+        "subtitle": "اقتراحات عامة لمساعدتك في التخطيط لزيارتك.",
+        "sec1": "راجع مكتب السياحة أو البوابة الرسمية للوجهة واختر المعالم القريبة، وتأكد من أوقات العمل وسهولة الوصول قبل المغادرة.",
+        "sec2": "استكشف المأكولات الإقليمية واطلب توصيات للأطباق المحلية، وتحقق من القائمة والأسعار والمكونات قبل الطلب.",
+        "sec3": "بيانات الطقس غير متوفرة في هذا الرد. تحقق من النشرة الجوية قبل تحديد الملابس والمواعيد، وتأكد من وسائل النقل المحلية.",
+    },
+    "ru": {
+        "default_dest": "выбранное направление",
+        "header": "🧭 Резервный путеводитель: {local}",
+        "subtitle": "Общие рекомендации для планирования вашей поездки.",
+        "sec1": "Обратитесь в туристический центр или на официальный портал направления, выберите близкие достопримечательности и уточните расписание перед выездом.",
+        "sec2": "Изучите региональную кухню и спросите рекомендации местных блюд; перед заказом уточните меню, цены и состав.",
+        "sec3": "Данные о погоде в этом ответе недоступны. Проверьте прогноз перед выбором одежды и расписания и уточните работу местного транспорта.",
+    },
+}
+
+
+def _montar_instrucoes_guia(accept_language: str | None = None) -> str:
+    """Combina as regras do guia turístico com a diretriz de idioma e nomes próprios."""
+    idioma = resolver_idioma(accept_language)
+    t1, t2, t3 = _GUIDE_SECTION_TITLES[idioma]
+    instrucao_idioma = instrucao_idioma_prompt(idioma)
+    if idioma == "pt-BR":
+        return f"{GUIDE_INSTRUCTIONS}\n{instrucao_idioma}"
     return (
-        f"🧭 Guia de contingência para {local}\n"
-        "Sugestões gerais para planejar sua visita.\n\n"
-        "📍 Pontos turísticos\n"
-        "Consulte o posto de turismo ou o portal oficial do destino e escolha "
-        "atrações próximas entre si. Confirme acesso e horários antes de sair.\n\n"
-        "🍽️ Culinária\n"
-        "Pesquise a gastronomia regional e peça indicações de pratos locais. "
-        "Confira o cardápio, os preços e ingredientes antes de pedir.\n\n"
-        "💡 Dica de ouro\n"
-        "Dados de clima indisponíveis nesta resposta. Consulte a previsão "
-        "antes de definir vestuário e horários, e confirme o transporte local."
+        f"{GUIDE_INSTRUCTIONS}\n"
+        f"{instrucao_idioma}\n"
+        "Substitua os três títulos das seções pelos equivalentes exatos no idioma da "
+        f"resposta: {t1}, {t2}, {t3}."
+    )
+
+
+def _fallback_guide(destination: str, accept_language: str | None = None) -> str:
+    idioma = resolver_idioma(accept_language)
+    tpl = _FALLBACK_GUIDE_TEMPLATES.get(idioma, _FALLBACK_GUIDE_TEMPLATES["pt-BR"])
+    t1, t2, t3 = _GUIDE_SECTION_TITLES[idioma]
+    local = clean_guide_text(destination).strip() or tpl["default_dest"]
+    return (
+        f"{tpl['header'].format(local=local)}\n"
+        f"{tpl['subtitle']}\n\n"
+        f"{t1}\n"
+        f"{tpl['sec1']}\n\n"
+        f"{t2}\n"
+        f"{tpl['sec2']}\n\n"
+        f"{t3}\n"
+        f"{tpl['sec3']}"
     )
 
 
 def fallback_guide_with_diagnostics(
-    destination: str, reason: str
+    destination: str, reason: str, accept_language: str | None = None
 ) -> tuple[str, dict[str, Any]]:
-    return _fallback_guide(destination), {
+    return _fallback_guide(destination, accept_language), {
         "status": "fallback",
         "modelo": MODEL,
         "fallback_utilizado": True,
@@ -89,7 +219,47 @@ def fallback_guide_with_diagnostics(
     }
 
 
-def _request_guide(destination: str, api_key: str, timeout_seconds: float, context: dict[str, Any] | None = None) -> str:
+def _section_pattern(titles: tuple[str, str, str]) -> str:
+    t1, t2, t3 = titles
+    t2_pattern = re.escape(t2).replace(r"🍽️", r"🍽️?")
+    return (
+        rf"{re.escape(t1)}\s*\n(.+?)\n+{t2_pattern}\s*\n(.+?)"
+        rf"\n+{re.escape(t3)}\s*\n(.+)"
+    )
+
+
+def _validated_guide(text: str, accept_language: str | None = None) -> str:
+    text = clean_guide_text(text)
+    idioma = resolver_idioma(accept_language)
+    candidates = [_GUIDE_SECTION_TITLES[idioma]]
+    if idioma != "pt-BR":
+        candidates.append(_GUIDE_SECTION_TITLES["pt-BR"])
+    sections = None
+    for titles in candidates:
+        sections = re.fullmatch(
+            _section_pattern(titles),
+            text,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        if sections:
+            break
+    if (
+        not sections
+        or any(not part.strip() for part in sections.groups())
+        or re.search(r"<[^>]+>", text)
+    ):
+        raise ValueError("resposta_inadequada")
+    return text
+
+
+def _request_guide(
+    destination: str,
+    api_key: str,
+    timeout_seconds: float,
+    context: dict[str, Any] | None = None,
+    accept_language: str | None = None,
+) -> str:
+    idioma = resolver_idioma(accept_language)
     with genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(
@@ -101,7 +271,7 @@ def _request_guide(destination: str, api_key: str, timeout_seconds: float, conte
             model=MODEL,
             contents=json.dumps({**(context or {}), "destino": destination}, ensure_ascii=False),
             config=types.GenerateContentConfig(
-                system_instruction=GUIDE_INSTRUCTIONS,
+                system_instruction=_montar_instrucoes_guia(idioma),
                 thinking_config=types.ThinkingConfig(
                     thinking_level=types.ThinkingLevel.MINIMAL
                 ),
@@ -112,37 +282,7 @@ def _request_guide(destination: str, api_key: str, timeout_seconds: float, conte
         )
         if not isinstance(response.text, str):
             raise TypeError("resposta_inadequada")
-        text = clean_guide_text(response.text)
-        sections = re.fullmatch(
-            r"📍 Pontos turísticos\s*\n(.+?)\n+🍽️? Culinária\s*\n(.+?)"
-            r"\n+💡 Dica de ouro\s*\n(.+)",
-            text,
-            flags=re.DOTALL | re.IGNORECASE,
-        )
-        if (
-            not sections
-            or any(not part.strip() for part in sections.groups())
-            or re.search(r"<[^>]+>", text)
-        ):
-            raise ValueError("resposta_inadequada")
-        return text
-
-
-def _validated_guide(text: str) -> str:
-    text = clean_guide_text(text)
-    sections = re.fullmatch(
-        r"📍 Pontos turísticos\s*\n(.+?)\n+🍽️? Culinária\s*\n(.+?)"
-        r"\n+💡 Dica de ouro\s*\n(.+)",
-        text,
-        flags=re.DOTALL | re.IGNORECASE,
-    )
-    if (
-        not sections
-        or any(not part.strip() for part in sections.groups())
-        or re.search(r"<[^>]+>", text)
-    ):
-        raise ValueError("resposta_inadequada")
-    return text
+        return _validated_guide(response.text, idioma)
 
 
 async def _request_guide_chunks(
@@ -150,6 +290,7 @@ async def _request_guide_chunks(
     api_key: str,
     timeout_seconds: float,
     context: dict[str, Any] | None,
+    accept_language: str | None = None,
 ) -> AsyncGenerator[str, None]:
     # The async context closes provider connections on completion and cancellation.
     async with genai.Client(
@@ -163,7 +304,7 @@ async def _request_guide_chunks(
             model=MODEL,
             contents=json.dumps({**(context or {}), "destino": destination}, ensure_ascii=False),
             config=types.GenerateContentConfig(
-                system_instruction=GUIDE_INSTRUCTIONS,
+                system_instruction=_montar_instrucoes_guia(accept_language),
                 thinking_config=types.ThinkingConfig(
                     thinking_level=types.ThinkingLevel.MINIMAL
                 ),
@@ -203,8 +344,10 @@ async def stream_guide_with_diagnostics(
     api_key: str,
     timeout_seconds: float,
     context: dict[str, Any] | None = None,
+    accept_language: str | None = None,
 ) -> AsyncGenerator[tuple[str, dict[str, Any]], None]:
     """Emite conteúdo provisório; replace corrige ou substitui o texto integral."""
+    idioma = resolver_idioma(accept_language)
     diagnostics: dict[str, Any] = {
         "status": "fallback", "modelo": MODEL, "fallback_utilizado": True,
     }
@@ -215,7 +358,7 @@ async def stream_guide_with_diagnostics(
         try:
             deadline = monotonic() + timeout_seconds
             async with aclosing(_request_guide_chunks(
-                destination, api_key, timeout_seconds, context
+                destination, api_key, timeout_seconds, context, idioma
             )) as chunks:
                 while True:
                     try:
@@ -229,7 +372,7 @@ async def stream_guide_with_diagnostics(
                     if len(text.encode("utf-8")) > 32 * 1024:
                         raise ValueError("resposta_inadequada")
                     yield "chunk", {"chunk": chunk, "done": False}
-            validated = _validated_guide(text)
+            validated = _validated_guide(text, idioma)
             if validated != text:
                 yield "replace", {"chunk": "", "text": validated, "done": False}
             yield "done", {
@@ -241,26 +384,34 @@ async def stream_guide_with_diagnostics(
             return
         except Exception as error:  # noqa: BLE001 - provider boundary; no details leak
             diagnostics["motivo"] = _failure_reason(error)
-    text = _fallback_guide(destination)
+    text = _fallback_guide(destination, idioma)
     yield "replace", {"chunk": "", "text": text, "done": False}
     yield "done", {"chunk": "", "done": True, "text": text, "diagnostico_ia": diagnostics}
 
 
 async def get_guide_with_diagnostics(
-    destination: str, *, api_key: str, timeout_seconds: float, context: dict[str, Any] | None = None
+    destination: str,
+    *,
+    api_key: str,
+    timeout_seconds: float,
+    context: dict[str, Any] | None = None,
+    accept_language: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
+    idioma = resolver_idioma(accept_language)
     diagnostics: dict[str, Any] = {
         "status": "fallback",
         "modelo": MODEL,
         "fallback_utilizado": True,
     }
     if not api_key.strip():
-        return fallback_guide_with_diagnostics(destination, "chave_ausente")
+        return fallback_guide_with_diagnostics(destination, "chave_ausente", idioma)
 
     task: asyncio.Future[str] | None = None
     try:
         arguments: tuple[Any, ...] = (destination, api_key, timeout_seconds)
-        if context:
+        if idioma != "pt-BR":
+            arguments += (context, idioma)
+        elif context:
             arguments += (context,)
         task = asyncio.get_running_loop().run_in_executor(None, _request_guide, *arguments)
         text = await asyncio.wait_for(
@@ -287,12 +438,21 @@ async def get_guide_with_diagnostics(
     finally:
         if task is not None:
             task.cancel()
-    return fallback_guide_with_diagnostics(destination, str(diagnostics["motivo"]))
+    return fallback_guide_with_diagnostics(destination, str(diagnostics["motivo"]), idioma)
 
 
-async def get_guide(destination: str, *, api_key: str, timeout_seconds: float) -> str:
+async def get_guide(
+    destination: str,
+    *,
+    api_key: str,
+    timeout_seconds: float,
+    accept_language: str | None = None,
+) -> str:
     text, _ = await get_guide_with_diagnostics(
-        destination, api_key=api_key, timeout_seconds=timeout_seconds
+        destination,
+        api_key=api_key,
+        timeout_seconds=timeout_seconds,
+        accept_language=accept_language,
     )
     return text
 

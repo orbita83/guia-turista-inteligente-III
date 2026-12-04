@@ -99,6 +99,7 @@ async def plan_trip(
     open_elevation_api_key: str = "",
     overpass_url: str = "https://overpass-api.de/api/interpreter",
     persist: bool = True,
+    accept_language: str | None = None,
 ) -> dict[str, Any]:
     """Planeja a viagem; permite ao router adiar a persistência para BackgroundTasks."""
     planning_started_at = perf_counter()
@@ -232,11 +233,16 @@ async def plan_trip(
             context["clima"] = weather
             context["atrativos"] = [item["nome"] for item in attractions if item.get("categoria") != "gastronomia"]
             context["gastronomia"] = [item["nome"] for item in attractions if item.get("categoria") == "gastronomia"]
+        kwargs: dict[str, Any] = {}
+        if context:
+            kwargs["context"] = context
+        if accept_language and accept_language != "pt-BR":
+            kwargs["accept_language"] = accept_language
         return await get_guide_with_diagnostics(
             destination_name,
             api_key=gemini_api_key,
             timeout_seconds=gemini_timeout_seconds,
-            **({"context": context} if context else {}),
+            **kwargs,
         )
 
     async def measured_elevations() -> tuple[dict[str, Any] | None, float | None]:
@@ -269,7 +275,7 @@ async def plan_trip(
         _measure(circuit_breakers["guide"].call(
             measured_guide,
             fallback=lambda: fallback_guide_with_diagnostics(
-                destination_name, "circuito_aberto"
+                destination_name, "circuito_aberto", accept_language
             ),
             is_failure=lambda result: (
                 result[1].get("fallback_utilizado") is True
