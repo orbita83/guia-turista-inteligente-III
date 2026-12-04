@@ -72,7 +72,7 @@ async def test_consulta_distrito_federal_usa_admin_level_4() -> None:
 
 
 def test_catalogo_cobre_todas_as_27_ufs_com_atrativos_e_gastronomia() -> None:
-    from app.services.atrativos import atrativos_por_destino, atrativos_por_uf
+    from app.services.atrativos import CAPITAIS_UF, atrativos_por_destino
 
     all_27_ufs = [
         "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA",
@@ -80,7 +80,7 @@ def test_catalogo_cobre_todas_as_27_ufs_com_atrativos_e_gastronomia() -> None:
         "RS", "RO", "RR", "SC", "SP", "SE", "TO",
     ]
     for uf in all_27_ufs:
-        items = atrativos_por_uf(uf)
+        items = atrativos_por_destino(CAPITAIS_UF[uf], uf)
         assert len(items) >= 10, f"UF {uf} deve ter no mínimo 10 atrativos no catalogo regional"
         assert sum(item["categoria"] != "gastronomia" for item in items) >= 5, f"UF {uf} com menos de 5 atrativos"
         assert sum(item["categoria"] == "gastronomia" for item in items) >= 5, f"UF {uf} com menos de 5 opções gastronômicas"
@@ -96,8 +96,3 @@ def test_catalogo_cobre_todas_as_27_ufs_com_atrativos_e_gastronomia() -> None:
     assert len(jdo) == 10
     assert sum(item["categoria"] != "gastronomia" for item in jdo) == 5
     assert sum(item["categoria"] == "gastronomia" for item in jdo) == 5
-
-    # Fallback regional do Ceará entrega Fortaleza (capital com gastronomia), não Abaiara
-    ce_fallback = atrativos_por_uf("CE")
-    assert len(ce_fallback) == 10
-    assert sum(item["categoria"] == "gastronomia" for item in ce_fallback) == 5

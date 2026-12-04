@@ -76,46 +76,29 @@ def atrativos_por_destino(cidade: str, uf: str) -> list[dict[str, Any]]:
     return []
 
 
-def atrativos_por_uf(uf: str) -> list[dict[str, Any]]:
-    """Retorna atrativos curados da capital/polo regional da UF como fallback resiliente."""
-    clean_uf = (uf or "").strip().upper()
-    if not clean_uf:
-        return []
-    capital = CAPITAIS_UF.get(clean_uf)
-    catalog = _catalog()
-    if capital:
-        target_label = f"{capital} - {clean_uf}"
-        if target_label in catalog:
-            return deepcopy(catalog[target_label])
-    # Fallback procurando qualquer destino da UF que possua gastronomia
-    for label, entries in catalog.items():
-        _, sep, catalog_state = label.rpartition(" - ")
-        if sep and catalog_state == clean_uf and any(item.get("categoria") == "gastronomia" for item in entries):
-            return deepcopy(entries)
-    # Se nenhum tiver gastronomia, retorna o primeiro da UF
-    for label, entries in catalog.items():
-        _, sep, catalog_state = label.rpartition(" - ")
-        if sep and catalog_state == clean_uf:
-            return deepcopy(entries)
-    return []
-
-
 def enriquecer_viagem_legada(trip: dict[str, Any]) -> dict[str, Any]:
-    """Adapta viagens antigas na leitura sem alterar seu registro persistido."""
-    existing_attractions = trip.get("atrativos")
-    if isinstance(existing_attractions, list) and len(existing_attractions) > 0:
-        return trip
+    """Filtra recomendações de outros destinos sem modificar o registro original."""
     destination = trip.get("destino")
     if not isinstance(destination, str) or not destination.strip():
         return trip
-    city, separator, state = destination.rpartition(" - ")
-    if not separator:
-        city, state = destination, ""
-    attractions = atrativos_por_destino(city, state)
-    if not attractions:
-        return trip
-    return {
-        **trip,
-        "atrativos": attractions,
-        "atrativos_fonte": "catalogo_local",
-    }
+    local = atrativos_por_destino(destination, "")
+    existing = trip.get("atrativos")
+    regional = trip.get("atrativos_fonte") == "guia_regional"
+    foreign_links = {
+        item.get("linkMaps")
+        for entries in _catalog().values()
+        for item in entries
+        if item.get("linkMaps")
+    } - {item.get("linkMaps") for item in local}
+    candidates = local if regional or not isinstance(existing, list) or not existing else existing
+    safe = [item for item in candidates if isinstance(item, dict) and item.get("linkMaps") not in foreign_links]
+    valid_ids = {item.get("id") for item in safe}
+    visited = trip.get("atrativos_visitados_ids")
+    result = {**trip, "atrativos": safe}
+    if isinstance(visited, list):
+        result["atrativos_visitados_ids"] = [item for item in visited if isinstance(item, str) and item in valid_ids]
+    if safe or regional or existing:
+        result["atrativos_status"] = "disponivel" if safe else "sem_resultados"
+    if regional or (local and not existing):
+        result["atrativos_fonte"] = "catalogo_local"
+    return result
