@@ -141,7 +141,7 @@ export function RoteiroResult({
 
   // Atrativos do destino
   const todosAtrativos = useMemo(
-    () => viagem.atrativosFonte === 'guia_regional' ? [] : viagem.atrativos ?? [],
+    () => (viagem.atrativosFonte === 'guia_regional' ? [] : (viagem.atrativos ?? [])),
     [viagem.atrativos, viagem.atrativosFonte],
   );
 
