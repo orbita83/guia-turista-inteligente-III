@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import catalogo from '../../../backend/app/data/atrativos.json';
@@ -248,9 +248,104 @@ describe('RoteiroResult (Tópico 3.5: Clima, Guia em Streaming e Atrativos)', ()
       />,
     );
     expect(
-      screen.getByText('A consulta de locais para Piripiri - PI está indisponível.'),
+      screen.getByText(
+        'Não foi possível consultar os atrativos e restaurantes de Piripiri - PI agora.',
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByText('Museu mapeado')).not.toBeInTheDocument();
+    expect(screen.queryByText('0 locais')).not.toBeInTheDocument();
+    expect(screen.queryByText('0 opções')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Sem pontos turísticos catalogados para este destino.'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Sem restaurantes catalogados para este destino.'),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByText('Dados indisponíveis')).toHaveLength(2);
+  });
+
+  it('orienta correção do município sem afirmar que não há locais catalogados', () => {
+    render(
+      <RoteiroResult
+        viagem={{ ...mockViagem, atrativos: [], atrativosStatus: 'municipio_nao_identificado' }}
+      />,
+    );
+    expect(
+      within(screen.getByRole('region', { name: 'Atrativos e gastronomia do destino' })).getByRole(
+        'status',
+      ),
+    ).toHaveTextContent(
+      'Não foi possível identificar a área municipal de Salvador - BA. Confira a cidade e a UF no formulário e planeje novamente.',
+    );
+    expect(screen.getAllByText('Dados indisponíveis')).toHaveLength(2);
+    expect(screen.queryByText('0 locais')).not.toBeInTheDocument();
+    expect(screen.queryByText('0 opções')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Sem pontos turísticos catalogados|Sem restaurantes catalogados/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/O catálogo local ainda não cobre/)).not.toBeInTheDocument();
+  });
+
+  it('mostra zero e mensagens vazias apenas quando a consulta termina sem resultados', () => {
+    render(
+      <RoteiroResult
+        viagem={{
+          ...mockViagem,
+          atrativos: [],
+          atrativosFonte: 'openstreetmap',
+          atrativosStatus: 'sem_resultados',
+        }}
+      />,
+    );
+    expect(screen.getByText('0 locais')).toBeInTheDocument();
+    expect(screen.getByText('0 opções')).toBeInTheDocument();
+    expect(
+      screen.getByText('Sem pontos turísticos catalogados para este destino.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Sem restaurantes catalogados para este destino.')).toBeInTheDocument();
+    expect(screen.queryByText('Dados indisponíveis')).not.toBeInTheDocument();
+  });
+
+  it.each(['historico', 'gastronomia'] as const)(
+    'preserva resultados de %s quando outra consulta fica indisponível',
+    (categoria) => {
+      const atrativos = mockViagem.atrativos!.filter((item) => item.categoria === categoria);
+      render(
+        <RoteiroResult viagem={{ ...mockViagem, atrativos, atrativosStatus: 'indisponivel' }} />,
+      );
+      expect(screen.getByRole('heading', { name: atrativos[0].nome })).toBeInTheDocument();
+      expect(screen.getByText('Dados indisponíveis')).toBeInTheDocument();
+      expect(
+        within(
+          screen.getByRole('region', { name: 'Atrativos e gastronomia do destino' }),
+        ).getByRole('status'),
+      ).toHaveTextContent('Não foi possível consultar');
+      expect(
+        screen.getByText(categoria === 'gastronomia' ? '1 opção' : '1 local'),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/Sem pontos turísticos catalogados|Sem restaurantes catalogados/),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    },
+  );
+
+  it('mantém mensagem de filtro sem correspondências sem apagar a contagem do catálogo', async () => {
+    const user = userEvent.setup();
+    render(<RoteiroResult viagem={{ ...mockViagem, atrativosStatus: 'disponivel' }} />);
+    await user.click(screen.getByRole('button', { name: 'Visitados (0)' }));
+    const secao = within(
+      screen.getByRole('region', { name: 'Atrativos e gastronomia do destino' }),
+    );
+    expect(
+      secao.getByText('Nenhum ponto turístico corresponde ao filtro selecionado.'),
+    ).toBeInTheDocument();
+    expect(
+      secao.getByText('Nenhuma opção gastronômica corresponde ao filtro selecionado.'),
+    ).toBeInTheDocument();
+    expect(secao.getByText('1 local')).toBeInTheDocument();
+    expect(secao.getByText('1 opção')).toBeInTheDocument();
+    expect(secao.queryByText('Dados indisponíveis')).not.toBeInTheDocument();
   });
 
   it('respeita uma lista vazia explícita do backend mesmo para cidade conhecida', async () => {
