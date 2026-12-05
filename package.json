@@ -9,11 +9,12 @@
     "dev": "turbo run dev",
     "check": "turbo run check",
     "lint": "turbo run lint",
-    "test": "turbo run test && npm run test:sse-latency",
+    "test": "turbo run test && npm run test:sse-latency && npm run test:email",
     "build": "turbo run build",
     "clean": "turbo run clean",
     "bench:sse": "node scripts/verify-sse-latency.mjs",
-    "test:sse-latency": "node --test scripts/sse-latency-result.test.mjs"
+    "test:sse-latency": "node --test scripts/sse-latency-result.test.mjs",
+    "test:email": "node --test docs/n8n/turismo-despachar-roteiro.test.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

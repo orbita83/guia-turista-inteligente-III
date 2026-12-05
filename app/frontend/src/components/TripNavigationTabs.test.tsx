@@ -102,13 +102,10 @@ describe('TripNavigationTabs (Issue #11: Abas e Ações da Viagem)', () => {
     );
     expect(linkMaps).toHaveAttribute('target', '_blank');
 
-    // Link para WhatsApp
-    const linkWpp = screen.getByRole('link', { name: /WhatsApp/i });
-    expect(linkWpp).toHaveAttribute(
-      'href',
-      expect.stringContaining('https://api.whatsapp.com/send?text='),
-    );
-    expect(linkWpp).toHaveAttribute('target', '_blank');
+    expect(screen.queryByRole('link', { name: /WhatsApp/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enviar por e-mail' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Enviar por WhatsApp' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Baixar GPX/i })).not.toBeInTheDocument();
 
     // Ação Imprimir
     const btnPrint = screen.getByRole('button', { name: /Imprimir/i });
@@ -120,107 +117,10 @@ describe('TripNavigationTabs (Issue #11: Abas e Ações da Viagem)', () => {
     await user.click(btnDelete);
     expect(onExcluir).toHaveBeenCalled();
 
-    // Ação Baixar GPX
-    const btnGpx = screen.getByRole('button', { name: /Baixar GPX/i });
-    await user.click(btnGpx);
-    expect(onGpxDownload).toHaveBeenCalled();
-    expect(screen.getByRole('status')).toHaveTextContent('Arquivo GPX preparado');
+    expect(onGpxDownload).not.toHaveBeenCalled();
   });
 
-  it('informa falha quando o download GPX não conclui', async () => {
-    const user = userEvent.setup();
-    render(
-      <TripNavigationTabs
-        viagem={MOCK_VIAGEM}
-        abaAtiva="mapa"
-        onAbaChange={vi.fn()}
-        onGpxDownload={() => {
-          throw new Error('falha');
-        }}
-      />,
-    );
-    await user.click(screen.getByRole('button', { name: /Baixar GPX/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível exportar');
-  });
-
-  it('impede exportar GPX quando a viagem não tem geometria', () => {
-    render(
-      <TripNavigationTabs
-        viagem={{ ...MOCK_VIAGEM, percurso: { distancia: '800 km', tempo: '11h 20min' } }}
-        abaAtiva="mapa"
-        onAbaChange={vi.fn()}
-      />,
-    );
-    expect(screen.getByRole('button', { name: /Baixar GPX/i })).toBeDisabled();
-  });
-});
-
-describe('TripNavigationTabs: download GPX e falha', () => {
-  afterEach(() => vi.restoreAllMocks());
-
-  const viagemComGeometria: Viagem = {
-    ...MOCK_VIAGEM,
-    percurso: {
-      ...MOCK_VIAGEM.percurso,
-      geometria: [
-        [-8.0476, -34.877],
-        [-7.9986, -34.8459],
-      ],
-    },
-  };
-
-  it('aciona o download GPX local pelo botão e remove os recursos temporários', async () => {
-    const user = userEvent.setup();
-    const criar = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:viagem');
-    const revogar = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    let arquivo = '';
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      arquivo = this.download;
-    });
-    render(
-      <TripNavigationTabs viagem={viagemComGeometria} abaAtiva="mapa" onAbaChange={vi.fn()} />,
-    );
-    await user.click(screen.getByRole('button', { name: /Baixar GPX/i }));
-    expect(criar.mock.calls[0][0]).toBeInstanceOf(Blob);
-    const xml = new DOMParser().parseFromString(
-      await (criar.mock.calls[0][0] as Blob).text(),
-      'application/xml',
-    );
-    expect(
-      Array.from(xml.querySelectorAll('trkpt'), (ponto) => [
-        ponto.getAttribute('lat'),
-        ponto.getAttribute('lon'),
-      ]),
-    ).toEqual([
-      ['-8.0476', '-34.877'],
-      ['-7.9986', '-34.8459'],
-    ]);
-    expect(arquivo).toBe('rota-recife-pe-para-salvador-ba.gpx');
-    expect(document.querySelector('a[download]')).toBeNull();
-    expect(revogar).toHaveBeenCalledWith('blob:viagem');
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('apresenta um erro de download sem derrubar a navegação', async () => {
-    const user = userEvent.setup();
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
-      throw new Error('Download indisponível');
-    });
-    render(
-      <TripNavigationTabs viagem={viagemComGeometria} abaAtiva="mapa" onAbaChange={vi.fn()} />,
-    );
-    await user.click(screen.getByRole('button', { name: /Baixar GPX/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Não foi possível exportar o GPX');
-    expect(screen.getByRole('tab', { name: /Mapa & Paradas/i })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
-
-  it('recusa exportação local sem geometria em vez de baixar o trajeto simulado', async () => {
-    const criar = vi.spyOn(URL, 'createObjectURL');
+  it('permite solicitar envio mesmo quando a viagem não tem geometria', () => {
     render(
       <TripNavigationTabs
         viagem={{ ...MOCK_VIAGEM, percurso: { distancia: '800 km', tempo: '11h' } }}
@@ -228,24 +128,7 @@ describe('TripNavigationTabs: download GPX e falha', () => {
         onAbaChange={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /Baixar GPX/i })).toBeDisabled();
-    expect(criar).not.toHaveBeenCalled();
-  });
-
-  it('recusa geometria inválida antes de criar arquivo para download', async () => {
-    const criar = vi.spyOn(URL, 'createObjectURL');
-    const viagemInvalida: Viagem = {
-      ...viagemComGeometria,
-      percurso: {
-        ...viagemComGeometria.percurso,
-        geometria: [
-          [NaN, -34],
-          [-8, -35],
-        ],
-      },
-    };
-    render(<TripNavigationTabs viagem={viagemInvalida} abaAtiva="mapa" onAbaChange={vi.fn()} />);
-    expect(screen.getByRole('button', { name: /Baixar GPX/i })).toBeDisabled();
-    expect(criar).not.toHaveBeenCalled();
+    expect(screen.getByRole('form', { name: 'Enviar roteiro' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Baixar GPX/i })).not.toBeInTheDocument();
   });
 });

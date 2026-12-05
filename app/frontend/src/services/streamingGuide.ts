@@ -1,5 +1,6 @@
 import type { GuiaStreamPayload, StreamTelemetryUpdate } from '../types/domain';
 import { API_BASE_URL } from '../config';
+import { obterIdiomaAtual } from '../hooks/useIdioma';
 import { parseRequestId } from './api';
 import { formatSessionStartedAt, unavailableValue } from './telemetry';
 
@@ -174,7 +175,11 @@ export async function streamGuiaTuristico(
     response = await fetch(`${API_BASE_URL}/roteiros/stream-guia`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'Accept-Language': obterIdiomaAtual(),
+      },
       body: JSON.stringify(payload),
       signal,
     });
