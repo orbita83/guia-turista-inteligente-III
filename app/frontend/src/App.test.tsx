@@ -89,6 +89,65 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: /Planejar viagem/i })).toBeEnabled();
   });
 
+  it('500 no planejamento mostra erro amigável com trace_id e mantém o formulário usável (#3)', async () => {
+    const user = userEvent.setup();
+    let chamadasPlanejar = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith('/auth/session'))
+          return Response.json({
+            usuario: { id: 'visitor-1', nome: 'Visitante', email: '', foto: '', tipo: 'visitante' },
+            google_client_id: '',
+            ufs: ['PE'],
+          });
+        if (url.endsWith('/roteiros/minhas-viagens')) return Response.json({ viagens: [] });
+        if (url.endsWith('/healthz')) return Response.json({ status: 'ok' });
+        if (url.endsWith('/roteiros/planejar')) {
+          chamadasPlanejar += 1;
+          return Response.json(
+            { detail: 'Algo deu errado. Informe o código ao suporte.', trace_id: 'a1b2c3d4e5f6' },
+            { status: 500, headers: { 'X-Request-ID': 'a1b2c3d4e5f6' } },
+          );
+        }
+        return Response.json({ detail: 'Not found' }, { status: 404 });
+      }),
+    );
+
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Planejador de Viagens' });
+    await user.type(screen.getByLabelText('Cidade de origem'), 'Recife');
+    await user.selectOptions(screen.getByLabelText('UF de origem'), 'PE');
+    await user.type(screen.getByLabelText('Cidade de destino'), 'Olinda');
+    await user.selectOptions(screen.getByLabelText('UF de destino'), 'PE');
+    await user.click(screen.getByRole('button', { name: /Cultural/i }));
+    await user.click(screen.getByText(/Personalizar parâmetros/i));
+    await user.type(screen.getByLabelText('Preço por litro'), '6.10');
+    await user.click(screen.getByRole('button', { name: /Planejar viagem/i }));
+    await vi.waitFor(() => expect(chamadasPlanejar).toBe(1));
+
+    const bloco = await vi.waitFor(() => {
+      const achado = screen
+        .getAllByRole('alert')
+        .find((el) => el.textContent?.includes('a1b2c3d4e5f6'));
+      if (!achado) throw new Error('erro amigável com o trace_id ainda não apareceu');
+      return achado;
+    });
+    expect(bloco).toHaveTextContent('Algo deu errado ao gerar o roteiro.');
+    expect(bloco).toHaveTextContent('informe o código: a1b2c3d4e5f6');
+    expect(bloco.textContent).not.toMatch(/stack|Traceback|RuntimeError|latência|X-Process-Time/i);
+
+    // Só o bloco do planejamento falhou: a tela continua utilizável.
+    expect(screen.getByLabelText('Cidade de origem')).toHaveValue('Recife');
+    expect(screen.getByLabelText('Cidade de destino')).toHaveValue('Olinda');
+    expect(screen.getByRole('button', { name: /Planejar viagem/i })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    await vi.waitFor(() => expect(chamadasPlanejar).toBe(2));
+  });
+
   it('mostra o painel desde a sessão e atualiza seus dados após planejamento', async () => {
     const user = userEvent.setup();
     let loggedIn = true;
