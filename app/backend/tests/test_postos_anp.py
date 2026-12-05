@@ -17,6 +17,7 @@ from app.core.config import REPOSITORY_ROOT, get_settings
 from app.main import app
 from app.schemas.postos import MAX_PONTOS_ROTA
 from app.services import postos_anp_service
+from scripts import importar_postos_anp
 
 ENDPOINT = "/api/v1/postos/ao-longo-da-rota"
 # Polilinha simplificada do OSRM, de (-5.0892, -42.8025) a (-4.2715, -41.7762).
@@ -196,6 +197,10 @@ def test_br343_com_catalogo_real(
     arquivo = Path(os.getenv("POSTOS_ANP_TEST_CATALOGO", str(DADOS / "postos_pi.json")))
     if not arquivo.is_file() and not os.getenv("POSTOS_ANP_TEST_CATALOGO"):
         pytest.skip("Base real da issue #8 ainda não disponível neste checkout.")
+    catalogo_bruto = json.loads(arquivo.read_text(encoding="utf-8"))
+    cidade_por_cnpj = {item["cnpj"]: item["city"] for item in catalogo_bruto}
+    assert "37.450.826/0001-62" not in cidade_por_cnpj
+
     shutil.copyfile(arquivo, catalogo / "postos_pi.json")
     monkeypatch.setattr(get_settings(), "app_env", "production")
     _autenticar(cliente)
@@ -205,6 +210,10 @@ def test_br343_com_catalogo_real(
     _validar_contrato(200, dados)
     postos = dados["postos"]
     assert any(posto["cnpj"] == "04.661.353/0001-93" for posto in postos)
+    cidades_retornadas = {cidade_por_cnpj[posto["cnpj"]] for posto in postos}
+    assert {"Teresina", "Altos", "Campo Maior", "Piripiri"} <= cidades_retornadas
+    combustiveis_automotivos = set(importar_postos_anp.PRODUTOS.values())
+    assert all(set(posto["fuels"]) <= combustiveis_automotivos for posto in postos)
     assert all(posto["distance_from_route_km"] <= 2 for posto in postos)
     assert [posto["rank"] for posto in postos] == list(range(1, len(postos) + 1))
     chaves = [
