@@ -176,7 +176,9 @@ async def plan_trip(
                 else "catalogo_local" if local_attractions
                 else "openstreetmap"
             )
-            return combined, "disponivel", source
+            # Preserva o catálogo local sem mascarar falha na complementação OSM.
+            status = mapped_status if mapped_status in {"indisponivel", "municipio_nao_identificado"} else "disponivel"
+            return combined, status, source
         return [], mapped_status, "openstreetmap"
 
     local_timer.pause()

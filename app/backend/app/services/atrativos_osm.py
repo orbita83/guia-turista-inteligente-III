@@ -5,13 +5,17 @@ import logging
 import time
 from copy import deepcopy
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
+
+from app.services.provider_http import retry_after_seconds
 
 logger = logging.getLogger(__name__)
 
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 _cache: dict[tuple[str, str, str], tuple[float, list[dict[str, Any]], str]] = {}
+_cooldowns: WeakKeyDictionary[httpx.AsyncClient, dict[str, float]] = WeakKeyDictionary()
 
 
 def _query(city: str, state: str) -> str:
@@ -40,6 +44,9 @@ def _query(city: str, state: str) -> str:
 
 def _parse_elements(value: Any) -> tuple[list[dict[str, Any]], str]:
     if not isinstance(value, dict) or not isinstance(value.get("elements"), list):
+        return [], "indisponivel"
+    # Overpass pode responder HTTP 200 com erro/timeout e elementos parciais.
+    if value.get("remark"):
         return [], "indisponivel"
     elements = value["elements"]
     areas = [item for item in elements if isinstance(item, dict) and item.get("type") == "area"]
@@ -103,15 +110,23 @@ async def buscar_atrativos_osm(
     cached = _cache.get(cache_key) if use_cache else None
     if cached and cached[0] > time.monotonic():
         return deepcopy(cached[1]), cached[2]
+    cooldowns = _cooldowns.setdefault(client, {})
+    if use_cache and cooldowns.get(url, 0) > time.monotonic():
+        return [], "indisponivel"
     result: tuple[list[dict[str, Any]], str]
+    failure_ttl = 120.0
     try:
         response = await client.post(
             url,
             data={"data": _query(city, state_name)},
             headers={"User-Agent": "GuiaTuristaInteligente/2.0"},
-            timeout=4.0,
+            timeout=10.0,
         )
         if response.status_code != 200:
+            if response.status_code == 429:
+                failure_ttl = retry_after_seconds(response.headers.get("Retry-After"), 120.0)
+                if use_cache:
+                    cooldowns[url] = time.monotonic() + failure_ttl
             logger.warning("Consulta OSM de atrativos retornou HTTP %s.", response.status_code)
             result = ([], "indisponivel")
         else:
@@ -120,6 +135,8 @@ async def buscar_atrativos_osm(
         logger.warning("Consulta OSM de atrativos indisponível: %s", type(exc).__name__)
         result = ([], "indisponivel")
     if use_cache:
-        ttl = 3600 if result[1] in {"disponivel", "sem_resultados"} else 120
+        ttl = 3600 if result[1] in {"disponivel", "sem_resultados"} else failure_ttl
+        if len(_cache) >= 128:
+            _cache.pop(next(iter(_cache)))
         _cache[cache_key] = (time.monotonic() + ttl, deepcopy(result[0]), result[1])
     return result

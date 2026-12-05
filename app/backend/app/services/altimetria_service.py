@@ -10,10 +10,15 @@ Responsabilidade (Aluno 3 — Data & Altimetry Engineer):
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import math
+import time
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any, Literal
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -23,6 +28,7 @@ from app.schemas.roteiros import (
     PontoTopografico,
     StatusAltimetria,
 )
+from app.services.provider_http import retry_after_seconds
 
 logger = logging.getLogger("app.services.altimetria")
 
@@ -62,9 +68,10 @@ class OpenElevationConnectionError(OpenElevationError):
 class OpenElevationHTTPError(OpenElevationError):
     """Erro HTTP retornado pelo Open-Elevation (ex.: 500, 502, 503)."""
 
-    def __init__(self, status_code: int) -> None:
+    def __init__(self, status_code: int, retry_after: float = 60.0) -> None:
         super().__init__(f"Open-Elevation retornou HTTP {status_code}.")
         self.status_code = status_code
+        self.retry_after = retry_after
 
 
 class OpenElevationFormatError(OpenElevationError):
@@ -274,7 +281,56 @@ def amostrar_percurso(
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _EstadoElevacao:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    bloqueado_ate: float = 0.0
+    cache: dict[tuple[tuple[float, float], ...], tuple[float, list[float]]] = field(default_factory=dict)
+
+
+_estados_elevacao: WeakKeyDictionary[httpx.AsyncClient, dict[tuple[str, str], _EstadoElevacao]] = WeakKeyDictionary()
+
+
 async def consultar_open_elevation(
+    client: httpx.AsyncClient,
+    coordenadas: list[tuple[float, float]],
+    url: str = URL_OPEN_ELEVATION_PADRAO,
+    timeout: float = TIMEOUT_PADRAO_S,
+    api_key: str = "",
+) -> list[float]:
+    """Reutiliza amostras válidas por uma hora e respeita a espera após HTTP 429.
+
+    Estado limitado ao ciclo de vida do cliente compartilhado da aplicação.
+    Consultas concorrentes ao mesmo provedor/credencial são serializadas.
+    """
+    if not coordenadas:
+        return []
+    estados = _estados_elevacao.setdefault(client, {})
+    chave = (url, hashlib.sha256(api_key.encode()).hexdigest())
+    if chave not in estados and len(estados) >= 16:
+        estados.pop(next(iter(estados)))
+    estado = estados.setdefault(chave, _EstadoElevacao())
+    pontos = tuple(coordenadas)
+    async with estado.lock:
+        agora = time.monotonic()
+        cached = estado.cache.get(pontos)
+        if cached and cached[0] > agora:
+            return list(cached[1])
+        if estado.bloqueado_ate > agora:
+            raise OpenElevationHTTPError(429, estado.bloqueado_ate - agora)
+        try:
+            elevacoes = await _consultar_open_elevation_sem_cache(client, coordenadas, url, timeout, api_key)
+        except OpenElevationHTTPError as exc:
+            if exc.status_code == 429:
+                estado.bloqueado_ate = time.monotonic() + exc.retry_after
+            raise
+        if len(estado.cache) >= 128:
+            estado.cache.pop(next(iter(estado.cache)))
+        estado.cache[pontos] = (time.monotonic() + 3600, list(elevacoes))
+        return elevacoes
+
+
+async def _consultar_open_elevation_sem_cache(
     client: httpx.AsyncClient,
     coordenadas: list[tuple[float, float]],
     url: str = URL_OPEN_ELEVATION_PADRAO,
@@ -316,7 +372,9 @@ async def consultar_open_elevation(
 
     if response.status_code != 200:
         logger.error("Open-Elevation retornou HTTP %d.", response.status_code)
-        raise OpenElevationHTTPError(response.status_code)
+        raise OpenElevationHTTPError(
+            response.status_code, retry_after_seconds(response.headers.get("Retry-After"))
+        )
 
     try:
         dados = response.json()
