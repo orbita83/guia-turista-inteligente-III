@@ -94,6 +94,8 @@ export function RoteiroForm({
   const [erros, setErros] = useState<ErrosFormulario>({});
   const bloqueioSubmissao = useRef(false);
   const advancedParametersRef = useRef<HTMLDetailsElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const focarErroPendente = useRef(false);
   const catalogoDisponivel = municipios.length > 0;
 
   useEffect(() => {
@@ -104,13 +106,20 @@ export function RoteiroForm({
     const numericFields: NumericFieldName[] = [
       'consumo_km_l',
       'capacidade_tanque_l',
-      'preco_combustivel_l',
       'eficiencia_km_kwh',
       'capacidade_bateria_kwh',
-      'preco_energia_kwh',
     ];
     if (numericFields.some((field) => erros[field]) && advancedParametersRef.current) {
       advancedParametersRef.current.open = true;
+    }
+    if (focarErroPendente.current) {
+      focarErroPendente.current = false;
+      const primeiroErro = formRef.current?.querySelector<HTMLInputElement | HTMLSelectElement>(
+        'input[aria-invalid="true"], select[aria-invalid="true"]',
+      );
+      if (primeiroErro) primeiroErro.focus();
+      else if (erros.perfis)
+        formRef.current?.querySelector<HTMLButtonElement>('.profile-group button')?.focus();
     }
   }, [erros]);
 
@@ -211,6 +220,7 @@ export function RoteiroForm({
     event.preventDefault();
     if (bloqueioSubmissao.current || isSubmitting) return;
     const novosErros = validar();
+    focarErroPendente.current = true;
     setErros(novosErros);
     if (Object.keys(novosErros).length > 0) return;
 
@@ -236,6 +246,7 @@ export function RoteiroForm({
       });
     } catch (error) {
       if (error instanceof ApiError && error.status === 422) {
+        focarErroPendente.current = true;
         const fields = error.fieldErrors;
         setErros({
           ...(fields.origem_cidade || fields.origem_uf
@@ -269,8 +280,18 @@ export function RoteiroForm({
     }
   };
 
-  const selecionarPropulsao = (propulsao: TipoPropulsao) =>
+  const selecionarPropulsao = (propulsao: TipoPropulsao) => {
     setFormData((atual) => ({ ...atual, propulsao }));
+    setErros((atuais) => ({
+      ...atuais,
+      consumo_km_l: undefined,
+      capacidade_tanque_l: undefined,
+      preco_combustivel_l: undefined,
+      eficiencia_km_kwh: undefined,
+      capacidade_bateria_kwh: undefined,
+      preco_energia_kwh: undefined,
+    }));
+  };
 
   return (
     <section className="card planner-card" aria-labelledby="roteiro-form-title">
@@ -284,7 +305,13 @@ export function RoteiroForm({
         </div>
       </header>
 
-      <form id="formCriarViagem" onSubmit={submeter} aria-busy={isSubmitting} noValidate>
+      <form
+        ref={formRef}
+        id="formCriarViagem"
+        onSubmit={submeter}
+        aria-busy={isSubmitting}
+        noValidate
+      >
         {erros.form && (
           <p role="alert" className="field-error">
             {erros.form}
@@ -499,8 +526,33 @@ export function RoteiroForm({
             </div>
           </fieldset>
 
+          {formData.propulsao === 'combustao' ? (
+            <NumericField
+              id="preco_combustivel_l"
+              error={erros.preco_combustivel_l}
+              label="Preço por litro"
+              unit="R$/l"
+              value={formData.preco_combustivel_l}
+              onChange={(valor) => atualizarNumero('preco_combustivel_l', valor)}
+              step="0.01"
+              showRequired
+            />
+          ) : (
+            <NumericField
+              id="preco_energia_kwh"
+              error={erros.preco_energia_kwh}
+              label="Preço da energia"
+              unit="R$/kWh"
+              value={formData.preco_energia_kwh}
+              onChange={(valor) => atualizarNumero('preco_energia_kwh', valor)}
+              step="0.01"
+              showRequired
+            />
+          )}
+
           <details className="advanced-parameters" ref={advancedParametersRef}>
-            <summary>⚙️ Personalizar parâmetros de consumo e preço</summary>
+            <summary>⚙️ Personalizar parâmetros de consumo e capacidade</summary>
+            <p>Consumo e capacidade têm valores iniciais. Ajuste-os conforme seu veículo.</p>
             <div className="parameter-grid">
               {formData.propulsao === 'combustao' ? (
                 <>
@@ -519,15 +571,6 @@ export function RoteiroForm({
                     unit="litros"
                     value={formData.capacidade_tanque_l}
                     onChange={(valor) => atualizarNumero('capacidade_tanque_l', valor)}
-                  />
-                  <NumericField
-                    id="preco_combustivel_l"
-                    error={erros.preco_combustivel_l}
-                    label="Preço por litro"
-                    unit="R$/l"
-                    value={formData.preco_combustivel_l}
-                    onChange={(valor) => atualizarNumero('preco_combustivel_l', valor)}
-                    step="0.01"
                   />
                 </>
               ) : (
@@ -548,15 +591,6 @@ export function RoteiroForm({
                     unit="kWh"
                     value={formData.capacidade_bateria_kwh}
                     onChange={(valor) => atualizarNumero('capacidade_bateria_kwh', valor)}
-                  />
-                  <NumericField
-                    id="preco_energia_kwh"
-                    error={erros.preco_energia_kwh}
-                    label="Preço da energia"
-                    unit="R$/kWh"
-                    value={formData.preco_energia_kwh}
-                    onChange={(valor) => atualizarNumero('preco_energia_kwh', valor)}
-                    step="0.01"
                   />
                 </>
               )}
@@ -664,13 +698,26 @@ interface NumericFieldProps {
   unit: string;
   value: number;
   step?: string;
+  showRequired?: boolean;
   onChange: (value: string) => void;
 }
 
-function NumericField({ id, error, label, unit, value, step = '1', onChange }: NumericFieldProps) {
+function NumericField({
+  id,
+  error,
+  label,
+  unit,
+  value,
+  step = '1',
+  showRequired,
+  onChange,
+}: NumericFieldProps) {
   return (
     <label className="numeric-field" htmlFor={id}>
-      <span>{label}</span>
+      <span>
+        {label}
+        {showRequired ? <span aria-hidden="true"> (obrigatório)</span> : null}
+      </span>
       <span className="numeric-control">
         <input
           id={id}
