@@ -2617,26 +2617,6 @@
     "data_reference_date": "2026-12-05"
   },
   {
-    "cnpj": "07.110.321/0001-98",
-    "legal_name": "COMLIMA COMBUSTIVEIS LTDA",
-    "authorized_since": "2005-04-11",
-    "authorization_years": 21,
-    "fuels": [
-      "diesel_s10",
-      "diesel_s500",
-      "gasolina_comum"
-    ],
-    "address": "RUA PROJETADA, S/N, TORRE",
-    "city": "Padre Marcos",
-    "latitude": -7.07862841,
-    "longitude": -41.46812836,
-    "rating": null,
-    "rating_source": null,
-    "rating_collected_at": null,
-    "data_source": "ANP",
-    "data_reference_date": "2026-12-05"
-  },
-  {
     "cnpj": "06.703.805/0005-01",
     "legal_name": "V. MACHADO & CIA LTDA",
     "authorized_since": "2002-12-09",
@@ -6366,26 +6346,6 @@
     "data_reference_date": "2026-12-05"
   },
   {
-    "cnpj": "20.139.508/0001-82",
-    "legal_name": "FABIANO PEREIRA DE ALENCAR",
-    "authorized_since": "2016-02-19",
-    "authorization_years": 10,
-    "fuels": [
-      "diesel_s500",
-      "gasolina_comum",
-      "gnv"
-    ],
-    "address": "RUA PEDRO TEOTONHO, 100, POVOADO SAO JOAO BATISTA",
-    "city": "Vila Nova do Piaui",
-    "latitude": -7.07862841,
-    "longitude": -41.46812836,
-    "rating": null,
-    "rating_source": null,
-    "rating_collected_at": null,
-    "data_source": "ANP",
-    "data_reference_date": "2026-12-05"
-  },
-  {
     "cnpj": "21.993.115/0001-02",
     "legal_name": "PLANALTO PETROLEO RESSURREICAO LTDA",
     "authorized_since": "2015-12-23",
@@ -7210,27 +7170,6 @@
     "city": "Oeiras",
     "latitude": -6.995814,
     "longitude": -42.10743976,
-    "rating": null,
-    "rating_source": null,
-    "rating_collected_at": null,
-    "data_source": "ANP",
-    "data_reference_date": "2026-12-05"
-  },
-  {
-    "cnpj": "26.165.413/0002-09",
-    "legal_name": "J V AMORIM LTDA",
-    "authorized_since": "2018-02-22",
-    "authorization_years": 8,
-    "fuels": [
-      "diesel_s10",
-      "diesel_s500",
-      "gasolina_aditivada",
-      "gasolina_comum"
-    ],
-    "address": "RUA FRANCISCO FORTES,, 197, CHAPADINHA NORTE",
-    "city": "Esperantina",
-    "latitude": -3.541801,
-    "longitude": -42.1926857,
     "rating": null,
     "rating_source": null,
     "rating_collected_at": null,
@@ -8727,26 +8666,6 @@
     "data_reference_date": "2026-12-05"
   },
   {
-    "cnpj": "33.388.840/0001-22",
-    "legal_name": "POSTO MAIS JOAO XXIII LTDA",
-    "authorized_since": "2019-12-03",
-    "authorization_years": 7,
-    "fuels": [
-      "diesel_s10",
-      "etanol",
-      "gasolina_comum"
-    ],
-    "address": "AVENIDA JOAO XXIII, 820, NOIVOS",
-    "city": "Teresina",
-    "latitude": -5.41348981,
-    "longitude": -42.79123942,
-    "rating": null,
-    "rating_source": null,
-    "rating_collected_at": null,
-    "data_source": "ANP",
-    "data_reference_date": "2026-12-05"
-  },
-  {
     "cnpj": "28.759.138/0004-30",
     "legal_name": "PARENTE & ARAUJO COMBUSTIVEL LTDA",
     "authorized_since": "2026-08-26",
@@ -9769,26 +9688,6 @@
     "city": "Santa Luz",
     "latitude": -8.90701369,
     "longitude": -44.24770915,
-    "rating": null,
-    "rating_source": null,
-    "rating_collected_at": null,
-    "data_source": "ANP",
-    "data_reference_date": "2026-12-05"
-  },
-  {
-    "cnpj": "11.061.251/0002-83",
-    "legal_name": "AUTO POSTO MARANATA LTDA",
-    "authorized_since": "2022-02-07",
-    "authorization_years": 4,
-    "fuels": [
-      "diesel_s10",
-      "etanol",
-      "gasolina_comum"
-    ],
-    "address": "RODOVIA BR 343, SN, BARRA DA MESCLA",
-    "city": "Amarante",
-    "latitude": -6.60119749,
-    "longitude": -42.81129103,
     "rating": null,
     "rating_source": null,
     "rating_collected_at": null,
@@ -11819,26 +11718,6 @@
     "data_reference_date": "2026-12-05"
   },
   {
-    "cnpj": "44.384.408/0001-80",
-    "legal_name": "DEIK DE B FERNANDES LTDA",
-    "authorized_since": "2023-09-15",
-    "authorization_years": 3,
-    "fuels": [
-      "diesel_s10",
-      "gasolina_comum",
-      "gnv"
-    ],
-    "address": "AVENIDA PEDRO MARTINS, SN, CENTRO",
-    "city": "Massape do Piaui",
-    "latitude": -7.72143595,
-    "longitude": -41.35407161,
-    "rating": null,
-    "rating_source": null,
-    "rating_collected_at": null,
-    "data_source": "ANP",
-    "data_reference_date": "2026-12-05"
-  },
-  {
     "cnpj": "43.450.582/0001-10",
     "legal_name": "K L M ARAUJO LEAL",
     "authorized_since": "2023-09-29",
@@ -12310,27 +12189,6 @@
     "city": "Corrente",
     "latitude": -10.43361111,
     "longitude": -45.161537,
-    "rating": null,
-    "rating_source": null,
-    "rating_collected_at": null,
-    "data_source": "ANP",
-    "data_reference_date": "2026-12-05"
-  },
-  {
-    "cnpj": "31.365.811/0001-10",
-    "legal_name": "REZENDE NETO COMERCIO LTDA",
-    "authorized_since": "2024-02-21",
-    "authorization_years": 2,
-    "fuels": [
-      "diesel_s10",
-      "diesel_s500",
-      "gasolina_aditivada",
-      "gasolina_comum"
-    ],
-    "address": "AVENIDA SANTOS DUMONT, 378, CENTRO",
-    "city": "Capitao de Campos",
-    "latitude": -3.93570592,
-    "longitude": -41.71085098,
     "rating": null,
     "rating_source": null,
     "rating_collected_at": null,

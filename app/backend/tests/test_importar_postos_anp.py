@@ -1107,3 +1107,152 @@ def test_validar_nominatim_e_prioridade_de_coordenadas_manuais(tmp_path: Path) -
         ("10.000.001/0001-90", -4.291, -41.771),
         ("10.000.002/0001-34", -4.282, -41.777),
     ]
+
+
+def test_detecta_outliers_em_pares_e_coordenadas_compartilhadas(tmp_path: Path) -> None:
+    payload = _pagina_api(
+        [
+            # Par n=2 em Capitão de Campos com > 30 km de distância: 1 em Capitão, 1 em Piracuruca
+            _registro_api(cnpj="10000001000190", municipio="CAPITAO DE CAMPOS", latitude="-4.4570", longitude="-41.9430"),
+            _registro_api(cnpj="10000002000134", municipio="CAPITAO DE CAMPOS", latitude="-3.9357", longitude="-41.7109"),
+            # Coordenada idêntica compartilhada entre Padre Marcos e Picos
+            _registro_api(cnpj="10000003000189", municipio="PADRE MARCOS", latitude="-7.0786", longitude="-41.4681"),
+            _registro_api(cnpj="10000004000123", municipio="PICOS", latitude="-7.0786", longitude="-41.4681"),
+        ]
+    )
+    chamadas_reverse: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "revendedoresapi.anp.gov.br":
+            return httpx.Response(200, json=payload)
+        lat = request.url.params.get("lat", "")
+        chamadas_reverse.append(lat)
+        if lat.startswith("-4.4570"):
+            return httpx.Response(200, json={"address": {"city": "Capitão de Campos"}})
+        if lat.startswith("-3.9357"):
+            return httpx.Response(200, json={"address": {"city": "Piracuruca"}})
+        if lat.startswith("-7.0786"):
+            return httpx.Response(200, json={"address": {"city": "Picos"}})
+        raise AssertionError(f"Coordenada inesperada: {lat}")
+
+    saida = tmp_path / "postos_pares.json"
+    cache = tmp_path / "cache_pares.json"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        importar_postos_anp.main(
+            ["--cache-nominatim", str(cache), "--saida", str(saida), "--data-referencia", "2026-12-05"],
+            client=client,
+            sleep_fn=lambda _: None,
+            clock_fn=lambda: 0.0,
+        )
+
+    # -7.0786,-41.4681 é consultado 1 vez e reaproveitado do cache para Picos
+    assert len(chamadas_reverse) == 3
+    bruto = json.loads(saida.read_text(encoding="utf-8"))
+    assert [item["cnpj"] for item in bruto] == ["10.000.001/0001-90", "10.000.004/0001-23"]
+
+
+def test_erro_transitorio_no_nominatim_aborta_sem_descartar_silenciosamente(tmp_path: Path) -> None:
+    payload = _pagina_api(
+        [
+            _registro_api(cnpj="10000001000190", municipio="PIRIPIRI", latitude="-4.2810", longitude="-41.7760"),
+            _registro_api(cnpj="10000002000134", municipio="PIRIPIRI", latitude="-4.2820", longitude="-41.7770"),
+            _registro_api(cnpj="10000003000189", municipio="PIRIPIRI", latitude="-4.2830", longitude="-41.7780"),
+            _registro_api(cnpj="10000004000123", municipio="PIRIPIRI", latitude="-5.0779", longitude="-42.7853"),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "revendedoresapi.anp.gov.br":
+            return httpx.Response(200, json=payload)
+        return httpx.Response(503, json={"error": "unavailable"})
+
+    saida = tmp_path / "postos_erro.json"
+    cache = tmp_path / "cache_erro.json"
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        importar_postos_anp.main(
+            ["--cache-nominatim", str(cache), "--saida", str(saida), "--data-referencia", "2026-12-05"],
+            client=client,
+            sleep_fn=lambda _: None,
+            clock_fn=lambda: 0.0,
+        )
+    assert not saida.exists()
+    assert not cache.exists()
+
+
+def test_geocodificar_faltantes_ignora_apenas_bairro_e_rejeita_centroide_bairro(
+    tmp_path: Path,
+) -> None:
+    payload = _pagina_api(
+        [
+            # 1: sem logradouro (apenas bairro preenchido) -> não deve consultar /search
+            _registro_api(
+                cnpj="10000001000190",
+                municipio="PIRIPIRI",
+                endereco="",
+                complemento="",
+                bairro="CENTRO",
+                latitude=None,
+                longitude=None,
+            ),
+            # 2: com logradouro, mas Nominatim retorna centróide de bairro (suburb) -> descartado
+            _registro_api(
+                cnpj="10000002000134",
+                municipio="PIRIPIRI",
+                endereco="RUA DO BAIRRO 50",
+                bairro="CENTRO",
+                latitude=None,
+                longitude=None,
+            ),
+            # 3: posto válido garante saída não vazia
+            _registro_api(
+                cnpj="10000003000189",
+                municipio="PIRIPIRI",
+                latitude="-4.2820",
+                longitude="-41.7774",
+            ),
+        ]
+    )
+    chamadas_search: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "revendedoresapi.anp.gov.br":
+            return httpx.Response(200, json=payload)
+        chamadas_search.append(request.url.params.get("q", ""))
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "lat": "-4.2830",
+                    "lon": "-41.7780",
+                    "addresstype": "suburb",
+                    "type": "suburb",
+                    "address": {"city": "Piripiri"},
+                }
+            ],
+        )
+
+    saida = tmp_path / "postos_bairro.json"
+    cache = tmp_path / "cache_bairro.json"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        importar_postos_anp.main(
+            [
+                "--geocodificar-faltantes",
+                "--cache-nominatim",
+                str(cache),
+                "--saida",
+                str(saida),
+                "--data-referencia",
+                "2026-12-05",
+            ],
+            client=client,
+            sleep_fn=lambda _: None,
+            clock_fn=lambda: 0.0,
+        )
+
+    assert len(chamadas_search) == 1
+    assert "RUA DO BAIRRO 50" in chamadas_search[0]
+    bruto = json.loads(saida.read_text(encoding="utf-8"))
+    assert [item["cnpj"] for item in bruto] == ["10.000.003/0001-89"]

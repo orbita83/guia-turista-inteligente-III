@@ -29,14 +29,25 @@ ANP_API_URL = "https://revendedoresapi.anp.gov.br/v1/combustivel"
 NOMINATIM_BASE_URL = "https://nominatim.openstreetmap.org"
 NOMINATIM_USER_AGENT = "guia-turista-inteligente/1.0 (catalogo-postos-anp)"
 NOMINATIM_INTERVALO_SEGUNDOS = 1.0
-RAIO_OUTLIER_MUNICIPIO_KM = 40.0
+RAIO_OUTLIER_MUNICIPIO_KM = 30.0
 MIN_PONTOS_MEDIANA_MUNICIPIO = 3
 CACHE_NOMINATIM_PADRAO = (
     Path.home() / ".cache" / "guia-turista-inteligente" / "nominatim_cache.json"
 )
 CHAVES_MUNICIPIO_NOMINATIM = ("city", "town", "municipality", "village")
 TIPOS_CENTROIDE_NOMINATIM = frozenset(
-    {"municipality", "city", "town", "village", "administrative", "state", "county"}
+    {
+        "municipality",
+        "city",
+        "town",
+        "village",
+        "administrative",
+        "state",
+        "county",
+        "suburb",
+        "neighbourhood",
+        "quarter",
+    }
 )
 
 PRODUTOS = {
@@ -76,6 +87,7 @@ class _RegistroPreparado:
     authorized_since: str
     authorization_years: int
     fuels: list[str]
+    logradouro: str
     address: str
     city: str
     municipio_norm: str
@@ -325,14 +337,16 @@ def _preparar_registro(
         - ((referencia.month, referencia.day) < (publicada.month, publicada.day))
     )
     if linha_csv is not None:
+        logradouro_bruto = linha_csv.get("ENDERECO") or ""
         partes_endereco = (
-            linha_csv.get("ENDERECO") or "",
+            logradouro_bruto,
             linha_csv.get("COMPLEMENTO") or "",
             linha_csv.get("BAIRRO") or "",
         )
     else:
+        logradouro_bruto = str(dado.get("endereco") or "")
         partes_endereco = (
-            str(dado.get("endereco") or ""),
+            logradouro_bruto,
             str(dado.get("complemento") or ""),
             str(dado.get("bairro") or ""),
         )
@@ -344,6 +358,7 @@ def _preparar_registro(
         authorized_since=publicada.isoformat(),
         authorization_years=anos,
         fuels=fuels,
+        logradouro=limpar_espacos(logradouro_bruto),
         address=endereco,
         city=formatar_municipio(municipio_bruto),
         municipio_norm=texto(municipio_bruto),
@@ -354,12 +369,26 @@ def _preparar_registro(
 
 def _identificar_outliers_municipais(registros: Sequence[_RegistroPreparado]) -> set[str]:
     por_municipio: dict[str, list[tuple[str, float, float]]] = defaultdict(list)
+    por_coord: dict[tuple[float, float], list[tuple[str, str]]] = defaultdict(list)
     for reg in registros:
         if not reg.coord_manual and reg.coord is not None:
-            por_municipio[reg.municipio_norm].append((reg.cnpj, reg.coord[0], reg.coord[1]))
+            lat, lon = reg.coord
+            por_municipio[reg.municipio_norm].append((reg.cnpj, lat, lon))
+            por_coord[(round(lat, 4), round(lon, 4))].append((reg.cnpj, reg.municipio_norm))
 
     outliers: set[str] = set()
+    for itens in por_coord.values():
+        if len({mun for _, mun in itens}) >= 2:
+            outliers.update(cnpj for cnpj, _ in itens)
+
     for pontos in por_municipio.values():
+        if len(pontos) == 2:
+            if (
+                _haversine_km(pontos[0][1], pontos[0][2], pontos[1][1], pontos[1][2])
+                > RAIO_OUTLIER_MUNICIPIO_KM
+            ):
+                outliers.update((pontos[0][0], pontos[1][0]))
+            continue
         if len(pontos) < MIN_PONTOS_MEDIANA_MUNICIPIO:
             continue
         med_lat = statistics.median(p[1] for p in pontos)
@@ -424,16 +453,10 @@ class _ClienteNominatim:
                     "Accept-Language": "pt-BR",
                 },
             )
-        except httpx.HTTPError:
-            return None
         finally:
             self._ultimo_envio = self._clock_fn()
-        if resposta.status_code != 200:
-            return None
-        try:
-            return resposta.json()
-        except ValueError:
-            return None
+        resposta.raise_for_status()
+        return resposta.json()
 
     @staticmethod
     def _extrair_municipios(address: Any) -> list[str]:
@@ -459,18 +482,18 @@ class _ClienteNominatim:
                 },
             )
             if not isinstance(payload, dict):
-                return False
+                raise TypeError("resposta inesperada do Nominatim (/reverse)")
             nomes = self._extrair_municipios(payload.get("address"))
             self._reverse[chave] = nomes
             self._salvar_cache()
         return municipio_norm in nomes
 
     def geocodificar_endereco(
-        self, endereco: str, cidade: str, municipio_norm: str, uf: str
+        self, logradouro: str, cidade: str, municipio_norm: str, uf: str
     ) -> tuple[float, float] | None:
-        if not endereco.strip():
+        if not logradouro.strip():
             return None
-        chave = texto(f"{endereco}|{cidade}|{uf}")
+        chave = texto(f"{logradouro}|{cidade}|{uf}")
         if chave in self._search:
             guardado = self._search[chave]
             if isinstance(guardado, list) and len(guardado) == 2:
@@ -480,18 +503,18 @@ class _ClienteNominatim:
         payload = self._requisitar(
             "/search",
             {
-                "q": f"{endereco}, {cidade}, {uf}, Brasil",
+                "q": f"{logradouro}, {cidade}, {uf}, Brasil",
                 "format": "jsonv2",
                 "addressdetails": "1",
                 "limit": "1",
                 "countrycodes": "br",
             },
         )
-        if payload is None:
-            return None
+        if not isinstance(payload, list):
+            raise TypeError("resposta inesperada do Nominatim (/search)")
 
         coord: tuple[float, float] | None = None
-        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+        if payload and isinstance(payload[0], dict):
             item = payload[0]
             addresstype = str(item.get("addresstype") or "").strip().lower()
             tipo = str(item.get("type") or "").strip().lower()
@@ -561,7 +584,7 @@ def _construir_parser() -> argparse.ArgumentParser:
         "--validar-outliers",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Valida via Nominatim reverso coordenadas > 40 km da mediana do município (padrão: ativo)",
+        help="Valida via Nominatim reverso coordenadas > 30 km da mediana do município ou compartilhadas entre municípios (padrão: ativo)",
     )
     parser.add_argument(
         "--validar-nominatim",
@@ -640,16 +663,15 @@ def _executar(
             preparados.append(reg)
 
     outliers = _identificar_outliers_municipais(preparados) if args.validar_outliers else set()
-    precisa_nominatim = bool(
-        (args.validar_nominatim and any(not r.coord_manual and r.coord is not None for r in preparados))
-        or outliers
-        or (args.geocodificar_faltantes and any(not r.coord_manual and r.coord is None for r in preparados))
-    )
-    nominatim = (
-        _ClienteNominatim(client, args.cache_nominatim, sleep_fn, clock_fn)
-        if precisa_nominatim
-        else None
-    )
+    nominatim_instancia: _ClienteNominatim | None = None
+
+    def obter_nominatim() -> _ClienteNominatim:
+        nonlocal nominatim_instancia
+        if nominatim_instancia is None:
+            nominatim_instancia = _ClienteNominatim(
+                client, args.cache_nominatim, sleep_fn, clock_fn
+            )
+        return nominatim_instancia
 
     saida: list[dict[str, Any]] = []
     for reg in preparados:
@@ -657,20 +679,15 @@ def _executar(
         if not reg.coord_manual:
             if (
                 coord_final is not None
-                and nominatim is not None
                 and (args.validar_nominatim or reg.cnpj in outliers)
-                and not nominatim.validar_reverso(
+                and not obter_nominatim().validar_reverso(
                     coord_final[0], coord_final[1], reg.municipio_norm
                 )
             ):
                 coord_final = None
-            elif (
-                coord_final is None
-                and nominatim is not None
-                and args.geocodificar_faltantes
-            ):
-                coord_final = nominatim.geocodificar_endereco(
-                    reg.address, reg.city, reg.municipio_norm, uf
+            elif coord_final is None and args.geocodificar_faltantes and reg.logradouro.strip():
+                coord_final = obter_nominatim().geocodificar_endereco(
+                    reg.logradouro, reg.city, reg.municipio_norm, uf
                 )
         if coord_final is not None:
             saida.append(_serializar_registro(reg, coord_final, referencia))
