@@ -3,13 +3,7 @@ import L from 'leaflet';
 import { buscarPostosAoLongoDaRota } from '../services/postosApi';
 import { geometriaValida } from '../services/routeCalculator';
 
-import type {
-  CoordenadaGPS,
-  RotaAlternativa,
-  RoteiroFormData,
-  TipoPropulsao,
-  Viagem,
-} from '../types/domain';
+import type { CoordenadaGPS, RotaAlternativa, RoteiroFormData, Viagem } from '../types/domain';
 import type { PostoAnp } from '../types/postos';
 
 export interface MapaRotaProps {
@@ -94,6 +88,10 @@ export function MapaRota({
   alternativaAtiva = null,
   onAlternativaChange,
 }: MapaRotaProps) {
+  const parametros = viagem.parametros ?? formParams;
+  const propulsao = parametros?.propulsao;
+  const isEletrico = propulsao === 'eletrico';
+  const mostrarPostosAnp = !isEletrico;
   const titleId = useId();
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const camadasRef = useRef<CamadasMapa | null>(null);
@@ -117,12 +115,12 @@ export function MapaRota({
   const consultaAtiva = consultaPostos?.geometria === geometriaMapa ? consultaPostos : null;
   const postos = useMemo(
     () =>
-      consultaAtiva?.status === 'sucesso'
+      mostrarPostosAnp && consultaAtiva?.status === 'sucesso'
         ? consultaAtiva.postos.filter((posto) =>
             coordenadaValida([posto.latitude, posto.longitude]),
           )
         : POSTOS_VAZIOS,
-    [consultaAtiva],
+    [consultaAtiva, mostrarPostosAnp],
   );
   const elevation = rotaAtiva
     ? rotaAtiva.perfilElevacao
@@ -209,13 +207,11 @@ export function MapaRota({
           ? 'Terreno Ondulado'
           : 'Terreno não informado';
 
-  const [propulsaoSelecionada, setPropulsaoSelecionada] = useState<TipoPropulsao | undefined>(
-    undefined,
-  );
-  const propulsao = propulsaoSelecionada ?? formParams?.propulsao;
-  const propulsaoEfetiva = propulsao ?? 'combustao';
-  const isEletrico = propulsaoEfetiva === 'eletrico';
-  const consumoNominalValor = isEletrico ? formParams?.eficiencia_km_kwh : formParams?.consumo_km_l;
+  const consumoNominalValor = isEletrico
+    ? parametros?.eficiencia_km_kwh
+    : propulsao === 'combustao'
+      ? parametros?.consumo_km_l
+      : undefined;
   const unidadeConsumo = isEletrico ? 'km/kWh' : 'km/l';
   const consumoNominalFormatado =
     consumoNominalValor === undefined
@@ -223,7 +219,7 @@ export function MapaRota({
       : `${consumoNominalValor.toFixed(1)} ${unidadeConsumo}`;
 
   const rendimentoRealValor =
-    topografiaObj?.rendimentoRealKmL !== undefined
+    propulsao === 'combustao' && topografiaObj?.rendimentoRealKmL !== undefined
       ? topografiaObj.rendimentoRealKmL
       : penalizacaoPct !== undefined && penalizacaoPct > -100 && consumoNominalValor !== undefined
         ? consumoNominalValor / (1 + penalizacaoPct / 100)
@@ -348,7 +344,7 @@ export function MapaRota({
   }, [paradasAtivas, temGeometria]);
 
   useEffect(() => {
-    if (!geometriaMapa) return;
+    if (!geometriaMapa || !mostrarPostosAnp) return;
 
     const controller = new AbortController();
     void buscarPostosAoLongoDaRota(geometriaMapa, controller.signal).then(
@@ -364,7 +360,7 @@ export function MapaRota({
       },
     );
     return () => controller.abort();
-  }, [geometriaMapa]);
+  }, [geometriaMapa, mostrarPostosAnp]);
 
   useEffect(() => {
     const camada = camadasRef.current?.postos;
@@ -409,26 +405,18 @@ export function MapaRota({
           Faixa de Controles Superiores: Propulsão & Sugestões Rápidas
           ------------------------------------------------------------------ */}
       <div className="map-controls-bar" aria-label="Controles de propulsão e rota">
-        {/* Seletor de Tipo de Veículo/Propulsão */}
-        <div className="control-button-group" role="group" aria-label="Tipo de propulsão">
-          <button
-            type="button"
-            className={`btn-pill-control${propulsaoEfetiva === 'combustao' ? ' is-active' : ''}`}
-            aria-pressed={propulsaoEfetiva === 'combustao'}
-            onClick={() => setPropulsaoSelecionada('combustao')}
-          >
-            <span aria-hidden="true">⛽</span>
-            <span>Combustão</span>
-          </button>
-          <button
-            type="button"
-            className={`btn-pill-control${propulsaoEfetiva === 'eletrico' ? ' is-active' : ''}`}
-            aria-pressed={propulsaoEfetiva === 'eletrico'}
-            onClick={() => setPropulsaoSelecionada('eletrico')}
-          >
-            <span aria-hidden="true">⚡</span>
-            <span>Elétrico (EV)</span>
-          </button>
+        <div role="group" aria-label="Veículo do planejamento">
+          <p>
+            Veículo calculado:{' '}
+            <strong>
+              {isEletrico
+                ? 'Elétrico (EV)'
+                : propulsao === 'combustao'
+                  ? 'Combustão'
+                  : 'Não informado'}
+            </strong>
+          </p>
+          <p>Para mudar o veículo, altere o tipo no formulário e planeje a viagem novamente.</p>
         </div>
 
         {/* Seletor de Sugestão de Rota Rápida */}
@@ -703,15 +691,16 @@ export function MapaRota({
               )}
             </div>
           </div>
-          {(!consultaAtiva || consultaAtiva.status === 'erro' || postos.length === 0) && (
-            <p className="postos-anp-estado" role="status">
-              {!consultaAtiva
-                ? 'Carregando postos ANP…'
-                : consultaAtiva.status === 'erro'
-                  ? 'Não foi possível carregar os postos ANP para esta rota.'
-                  : 'Nenhum posto no trecho'}
-            </p>
-          )}
+          {mostrarPostosAnp &&
+            (!consultaAtiva || consultaAtiva.status === 'erro' || postos.length === 0) && (
+              <p className="postos-anp-estado" role="status">
+                {!consultaAtiva
+                  ? 'Carregando postos ANP…'
+                  : consultaAtiva.status === 'erro'
+                    ? 'Não foi possível carregar os postos ANP para esta rota.'
+                    : 'Nenhum posto no trecho'}
+              </p>
+            )}
           <div role="region" aria-label="Descrição textual da rota">
             <p>
               {rotaAtiva?.titulo ??
@@ -886,7 +875,7 @@ export function MapaRota({
             </div>
             <div className="total-cost-pills">
               <span className="cost-pill">
-                {isEletrico ? 'Energia' : 'Combustível'}:{' '}
+                {isEletrico ? 'Energia' : propulsao === 'combustao' ? 'Combustível' : 'Propulsão'}:{' '}
                 <strong>
                   {dinheiro(
                     rotaAtiva

@@ -4,7 +4,7 @@ import L from 'leaflet';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { buscarPostosAoLongoDaRota } from '../services/postosApi';
-import type { RotaAlternativa, Viagem } from '../types/domain';
+import type { RotaAlternativa, RoteiroFormData, Viagem } from '../types/domain';
 import type { PostoAnp, ResultadoPostosAnp } from '../types/postos';
 import { MapaRota } from './MapaRota';
 
@@ -434,22 +434,11 @@ describe('F02 — geometria confirmada', () => {
       />,
     );
 
-    // Trecho 1: Controles de Propulsão & Sugestões Rápidas
-    const btnCombustao = screen.getByRole('button', { name: /Combustão/i });
-    const btnEletrico = screen.getByRole('button', { name: /Elétrico \(EV\)/i });
-    expect(btnCombustao).toHaveClass('is-active');
-    expect(btnEletrico).not.toHaveClass('is-active');
-
-    // Alternar para elétrico
-    await user.click(btnEletrico);
-    expect(btnEletrico).toHaveClass('is-active');
-    expect(btnCombustao).not.toHaveClass('is-active');
-    expect(screen.getByText('Consumo nominal:')).toBeInTheDocument();
-    expect(screen.getByText('6.0 km/kWh')).toBeInTheDocument();
-
-    // Alternar de volta para combustão
-    await user.click(btnCombustao);
-    expect(btnCombustao).toHaveClass('is-active');
+    // A propulsão identifica o cálculo recebido; alterá-la exige novo planejamento.
+    expect(screen.getByRole('group', { name: 'Veículo do planejamento' })).toHaveTextContent(
+      'Combustão',
+    );
+    expect(screen.queryByRole('button', { name: /Elétrico/ })).not.toBeInTheDocument();
     expect(screen.getByText('12.0 km/l')).toBeInTheDocument();
 
     // Trecho 1: Grade de 6 métricas com ícones e valores estilizados
@@ -490,6 +479,107 @@ describe('F02 — geometria confirmada', () => {
   });
 });
 
+describe('issue #60 — propulsão vinculada à viagem calculada', () => {
+  const combustao: RoteiroFormData = {
+    origem_cidade: 'Recife',
+    origem_uf: 'PE',
+    destino_cidade: 'Olinda',
+    destino_uf: 'PE',
+    propulsao: 'combustao',
+    consumo_km_l: 12,
+    capacidade_tanque_l: 50,
+    preco_combustivel_l: 6,
+  };
+  const eletrico: RoteiroFormData = {
+    ...combustao,
+    propulsao: 'eletrico',
+    eficiencia_km_kwh: 6,
+    capacidade_bateria_kwh: 60,
+    preco_energia_kwh: 1.5,
+  };
+  const viagemCombustao: Viagem = {
+    ...trip,
+    parametros: combustao,
+    percurso: {
+      distancia: '163.9 km',
+      tempo: '2h 12min',
+      geometria: principal.coordenadas,
+      autonomia: { sucesso: true, solucaoSegura: true, autonomiaMaximaKm: 600, paradas: [] },
+      custos: {
+        custoPropulsao: '81.96',
+        custoTotal: '81.96',
+        totalCompleto: false,
+        cotas: [{ passageiro: 1, valor: '81.96' }],
+      },
+    },
+  };
+  const viagemEletrica: Viagem = {
+    ...trip,
+    id: 'trip-eletrica',
+    parametros: eletrico,
+    rotas: [{ ...principal, autonomiaKm: 360 }],
+  };
+
+  it('preserva custos e autonomia de combustão sem oferecer troca visual para elétrico', () => {
+    render(<MapaRota viagem={viagemCombustao} formParams={eletrico} />);
+    expect(screen.getByRole('group', { name: 'Veículo do planejamento' })).toHaveTextContent(
+      'Veículo calculado: Combustão',
+    );
+    expect(
+      screen.getByText(/Para mudar o veículo, altere o tipo no formulário/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Combustão|Elétrico/ })).not.toBeInTheDocument();
+    const custos = screen.getByLabelText('Custos da rota selecionada');
+    expect(custos).toHaveTextContent(/Combustível:\s*R\$\s*81,96/);
+    expect(custos).not.toHaveTextContent('Energia');
+    expect(screen.getByText('~600 km')).toBeInTheDocument();
+    expect(screen.getByText('12.0 km/l')).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: 'Divisão de custos entre passageiros' }),
+    ).toHaveTextContent(/R\$\s*81,96/);
+  });
+
+  it('recupera propulsão e parâmetros da viagem selecionada sem herdar os da anterior', () => {
+    const { rerender } = render(<MapaRota viagem={viagemCombustao} formParams={combustao} />);
+    rerender(<MapaRota viagem={viagemEletrica} formParams={combustao} />);
+    expect(screen.getByRole('group', { name: 'Veículo do planejamento' })).toHaveTextContent(
+      'Elétrico (EV)',
+    );
+    expect(screen.getByText('Consumo nominal:').parentElement).toHaveTextContent('6.0 km/kWh');
+    expect(screen.getByText('~360 km')).toBeInTheDocument();
+    expect(screen.getByLabelText('Custos da rota selecionada')).toHaveTextContent(
+      /Energia:\s*R\$\s*5,00/,
+    );
+    expect(screen.queryByText('12.0 km/l')).not.toBeInTheDocument();
+    rerender(<MapaRota viagem={viagemCombustao} />);
+    expect(screen.getByText('12.0 km/l')).toBeInTheDocument();
+    expect(screen.getByLabelText('Custos da rota selecionada')).toHaveTextContent('Combustível:');
+  });
+
+  it('não inventa propulsão nem consumo para uma viagem antiga sem parâmetros', () => {
+    const { rerender } = render(<MapaRota viagem={viagemEletrica} />);
+    rerender(<MapaRota viagem={{ ...trip, rotas: [principal] }} formParams={null} />);
+    expect(screen.getByRole('group', { name: 'Veículo do planejamento' })).toHaveTextContent(
+      'Não informado',
+    );
+    expect(screen.queryByText(/\d\.\d km\/(l|kWh)/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Custos da rota selecionada')).toHaveTextContent('Propulsão:');
+  });
+
+  it('não reutiliza rendimento de combustão quando faltam parâmetros elétricos', () => {
+    render(
+      <MapaRota
+        viagem={{
+          ...viagemEletrica,
+          parametros: { ...eletrico, eficiencia_km_kwh: undefined },
+          rotas: [{ ...principal, topografia: { ...principal.topografia, rendimentoRealKmL: 12 } }],
+        }}
+      />,
+    );
+    expect(screen.queryByText(/\d\.\d km\/(l|kWh)/)).not.toBeInTheDocument();
+  });
+});
+
 describe('postos ANP no mapa', () => {
   const viagem = { ...trip, percurso: { ...trip.percurso, geometria: principal.coordenadas } };
   const posto: PostoAnp = {
@@ -508,6 +598,67 @@ describe('postos ANP no mapa', () => {
   function responderCom(...postos: PostoAnp[]) {
     buscarPostos.mockResolvedValue({ postos, data_reference_date: data_referencia });
   }
+
+  it('remove postos de combustível na viagem elétrica e ignora a consulta anterior atrasada', async () => {
+    let resolver: (resultado: ResultadoPostosAnp) => void = () => undefined;
+    buscarPostos.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolver = resolve;
+        }),
+    );
+    const { rerender } = render(<MapaRota viagem={viagem} />);
+    const sinal = buscarPostos.mock.calls[0][1];
+    rerender(
+      <MapaRota
+        viagem={{
+          ...viagem,
+          id: 'eletrica',
+          parametros: {
+            origem_cidade: 'Recife',
+            origem_uf: 'PE',
+            destino_cidade: 'Olinda',
+            destino_uf: 'PE',
+            propulsao: 'eletrico',
+            eficiencia_km_kwh: 6,
+          },
+        }}
+      />,
+    );
+    expect(sinal.aborted).toBe(true);
+    await act(async () => {
+      resolver({ postos: [posto], data_reference_date: data_referencia });
+    });
+    expect(buscarPostos).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /Posto ANP:/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Carregando postos ANP|Nenhum posto no trecho|Postos ANP/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /Traçado de Recife/ })).toBeInTheDocument();
+  });
+
+  it('limpa marcadores de combustível ao selecionar viagem elétrica com a mesma geometria', async () => {
+    responderCom(posto);
+    const { rerender } = render(<MapaRota viagem={viagem} />);
+    await screen.findByRole('button', { name: 'Posto ANP: FIXTURE - posto ANP' });
+    rerender(
+      <MapaRota
+        viagem={viagem}
+        formParams={{
+          origem_cidade: 'Recife',
+          origem_uf: 'PE',
+          destino_cidade: 'Olinda',
+          destino_uf: 'PE',
+          propulsao: 'eletrico',
+          eficiencia_km_kwh: 6,
+        }}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /Posto ANP:/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Postos ANP')).not.toBeInTheDocument();
+    rerender(<MapaRota viagem={viagem} />);
+    await screen.findByRole('button', { name: 'Posto ANP: FIXTURE - posto ANP' });
+  });
 
   it('abre só por clique e mostra os cinco campos com texto seguro', async () => {
     const nome = '<img src=x onerror="alert(1)"> FIXTURE';
@@ -534,7 +685,6 @@ describe('postos ANP no mapa', () => {
 
   it('abre com Enter no marcador focado e preserva o pop-up ao atualizar outros dados', async () => {
     responderCom({ ...posto, rating: 0, authorization_years: 1 });
-    const user = userEvent.setup();
     const { rerender } = render(<MapaRota viagem={viagem} />);
     const marcador = await screen.findByRole('button', { name: 'Posto ANP: FIXTURE - posto ANP' });
     expect(marcador).toHaveAttribute('tabindex', '0');
@@ -546,7 +696,6 @@ describe('postos ANP no mapa', () => {
     expect(screen.getByText('0 / 5')).toBeInTheDocument();
     expect(screen.getByText('Autorizado há 1 ano')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Elétrico/ }));
     rerender(
       <MapaRota
         viagem={{
