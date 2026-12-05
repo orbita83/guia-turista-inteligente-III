@@ -97,10 +97,12 @@ def registros_api(resposta: dict[str, Any] | list[dict[str, Any]]) -> dict[str, 
     numeros: set[int] = set()
     esperado: tuple[int, int, Any, Any] | None = None
     for pagina in paginas:
-        meta = pagina["searchPageFilter"]
-        total = meta["totalRegistro"]
-        total_paginas = meta.get("totalPagina", 1)
-        numero = meta.get("numeroPagina", 1)
+        meta = pagina.get("searchPageFilter") if isinstance(pagina, dict) else None
+        if not isinstance(meta, dict):
+            raise TypeError("metadados inválidos na resposta da API")
+        total = meta.get("totalRegistro")
+        total_paginas = meta.get("totalPagina")
+        numero = meta.get("numeroPagina")
         if (
             not pagina.get("succeeded")
             or type(total) is not int
@@ -109,13 +111,18 @@ def registros_api(resposta: dict[str, Any] | list[dict[str, Any]]) -> dict[str, 
             or total_paginas < 1
             or type(numero) is not int
             or not 1 <= numero <= total_paginas
-            or not isinstance(pagina["data"], list)
+            or not isinstance(pagina.get("data"), list)
         ):
             raise ValueError("metadados inválidos na resposta da API")
-        referencia = (total, total_paginas, meta.get("tamanhoPagina"), meta.get("filtroPesquisa"))
-        if esperado is not None and referencia != esperado or numero in numeros:
+        assinatura_pagina = (
+            total,
+            total_paginas,
+            meta.get("tamanhoPagina"),
+            meta.get("filtroPesquisa"),
+        )
+        if esperado is not None and assinatura_pagina != esperado or numero in numeros:
             raise ValueError("metadados inconsistentes ou página duplicada")
-        esperado = referencia
+        esperado = assinatura_pagina
         numeros.add(numero)
         registros.extend(pagina["data"])
     assert esperado is not None
@@ -143,7 +150,7 @@ def buscar_paginas_api(client: httpx.Client, uf: str) -> list[dict[str, Any]]:
     paginas = [primeira]
     meta = primeira.get("searchPageFilter")
     if isinstance(meta, dict):
-        total_paginas = meta.get("totalPagina", 1)
+        total_paginas = meta.get("totalPagina")
         if type(total_paginas) is int and total_paginas > 1:
             for numero in range(2, total_paginas + 1):
                 paginas.append(obter_pagina(numero))
@@ -168,7 +175,7 @@ def _formatar_cnpj(cnpj: str) -> str:
 
 
 def _normalizar_municipios(valores: Sequence[str] | None) -> set[str] | None:
-    if not valores:
+    if valores is None:
         return None
     municipios = {
         texto(item)
@@ -176,7 +183,20 @@ def _normalizar_municipios(valores: Sequence[str] | None) -> set[str] | None:
         for item in entrada.split(",")
         if item.strip()
     }
-    return municipios or None
+    if not municipios:
+        raise ValueError("nenhum município válido informado em --municipios")
+    return municipios
+
+
+def _corresponde_recorte(
+    uf_registro: Any,
+    municipio_registro: Any,
+    uf: str,
+    municipios: set[str] | None,
+) -> bool:
+    if str(uf_registro or "").strip().upper() != uf:
+        return False
+    return municipios is None or texto(str(municipio_registro or "")) in municipios
 
 
 def _carregar_coordenadas_manuais(
@@ -232,8 +252,7 @@ def _carregar_csv(
         linhas = [
             linha
             for linha in csv.DictReader(arquivo, delimiter=";")
-            if linha["UF"].strip().upper() == uf
-            and (municipios is None or texto(linha["MUNICIPIO"]) in municipios)
+            if _corresponde_recorte(linha.get("UF"), linha.get("MUNICIPIO"), uf, municipios)
         ]
     cnpjs_csv = [linha["CNPJ"].strip() for linha in linhas]
     if len(set(cnpjs_csv)) != len(cnpjs_csv) or set(cnpjs_csv) != cnpjs_api:
@@ -245,37 +264,38 @@ def _construir_registro(
     cnpj: str,
     dado: dict[str, Any],
     linha_csv: dict[str, str] | None,
-    lat: float,
-    lon: float,
+    coord: tuple[float, float] | None,
     referencia: date,
 ) -> dict[str, Any] | None:
     produtos_brutos = {str(p["produto"]).strip() for p in (dado.get("produtos") or [])}
     desconhecidos = produtos_brutos - PRODUTOS.keys() - PRODUTOS_AVIACAO
     if desconhecidos:
         raise ValueError(f"produtos sem mapeamento para {cnpj}: {sorted(desconhecidos)}")
-    fuels = sorted({PRODUTOS[p] for p in produtos_brutos if p in PRODUTOS})
-    if not fuels:
-        return None
     data_pub_api = str(dado["dataPublicacao"]).strip()
     if linha_csv is not None and data_pub_api != linha_csv["DATAPUBLICACAO"].strip():
         raise ValueError(f"data inconsistente para {cnpj}")
     publicada = datetime.strptime(data_pub_api, "%d/%m/%Y").date()
     if publicada > referencia:
         raise ValueError(f"data inconsistente para {cnpj}")
+    razao_bruta = linha_csv.get("RAZAOSOCIAL") if linha_csv is not None else dado.get("razaoSocial")
+    if not isinstance(razao_bruta, str) or not limpar_espacos(razao_bruta):
+        raise ValueError(f"razão social vazia para {cnpj}")
+    fuels = sorted({PRODUTOS[p] for p in produtos_brutos if p in PRODUTOS})
+    if not fuels or coord is None:
+        return None
+    lat, lon = coord
     anos = (
         referencia.year
         - publicada.year
         - ((referencia.month, referencia.day) < (publicada.month, publicada.day))
     )
     if linha_csv is not None:
-        razao = linha_csv["RAZAOSOCIAL"]
         partes_endereco = (
             linha_csv.get("ENDERECO") or "",
             linha_csv.get("COMPLEMENTO") or "",
             linha_csv.get("BAIRRO") or "",
         )
     else:
-        razao = str(dado["razaoSocial"])
         partes_endereco = (
             str(dado.get("endereco") or ""),
             str(dado.get("complemento") or ""),
@@ -284,7 +304,7 @@ def _construir_registro(
     endereco = ", ".join(limpar_espacos(x) for x in partes_endereco if x.strip())
     return {
         "cnpj": _formatar_cnpj(cnpj),
-        "legal_name": limpar_espacos(razao),
+        "legal_name": limpar_espacos(razao_bruta),
         "authorized_since": publicada.isoformat(),
         "authorization_years": anos,
         "fuels": fuels,
@@ -358,8 +378,7 @@ def main(argv: Sequence[str] | None = None, *, client: httpx.Client | None = Non
     api = {
         cnpj: dado
         for cnpj, dado in api_bruta.items()
-        if str(dado["uf"]).strip().upper() == uf
-        and (municipios is None or texto(str(dado["municipio"])) in municipios)
+        if _corresponde_recorte(dado.get("uf"), dado.get("municipio"), uf, municipios)
     }
     csv_por_cnpj = _carregar_csv(args.csv, uf, municipios, set(api))
 
@@ -369,14 +388,11 @@ def main(argv: Sequence[str] | None = None, *, client: httpx.Client | None = Non
             coord = coordenadas_manuais[cnpj]
         else:
             coord = coordenada_valida(dado.get("latitude"), dado.get("longitude"), uf)
-        if coord is None:
-            continue
         registro = _construir_registro(
             cnpj,
             dado,
             csv_por_cnpj.get(cnpj),
-            coord[0],
-            coord[1],
+            coord,
             referencia,
         )
         if registro is not None:

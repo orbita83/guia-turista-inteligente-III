@@ -17,15 +17,15 @@ CATALOGO_ADAPTER = TypeAdapter(list[PostoCatalogo])
 def _registro_api(
     *,
     cnpj: str,
-    razao_social: str = "POSTO TESTE LTDA",
+    razao_social: str | None = "POSTO TESTE LTDA",
     municipio: str = "PIRIPIRI",
     uf: str = "PI",
     data_publicacao: str = "10/05/2020",
     endereco: str = "BR 343 KM 180",
     complemento: str = "",
     bairro: str = "CENTRO",
-    latitude: str | float | None = "-4.2820",
-    longitude: str | float | None = "-41.7774",
+    latitude: str | float | bool | None = "-4.2820",
+    longitude: str | float | bool | None = "-41.7774",
     produtos: list[str] | None = None,
 ) -> dict[str, Any]:
     lista_produtos = ["GASOLINA C COMUM", "ÓLEO DIESEL B S10 - COMUM"] if produtos is None else produtos
@@ -64,6 +64,29 @@ def _pagina_api(
         },
         "data": registros,
     }
+
+
+def _client_fixo(payload: dict[str, Any]) -> httpx.Client:
+    return httpx.Client(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=payload))
+    )
+
+
+def _escrever_csv(caminho: Path, linhas: list[dict[str, str]]) -> None:
+    colunas = [
+        "UF",
+        "MUNICIPIO",
+        "CNPJ",
+        "RAZAOSOCIAL",
+        "ENDERECO",
+        "COMPLEMENTO",
+        "BAIRRO",
+        "DATAPUBLICACAO",
+    ]
+    corpo = [";".join(colunas)]
+    for linha in linhas:
+        corpo.append(";".join(linha.get(col, "") for col in colunas))
+    caminho.write_text("\n".join(corpo) + "\n", encoding="utf-8-sig")
 
 
 def test_importacao_padrao_api_paginada_por_uf(tmp_path: Path) -> None:
@@ -194,6 +217,32 @@ def test_importacao_padrao_api_paginada_por_uf(tmp_path: Path) -> None:
                 total_registros=1,
             ),
         },
+        # Campos de paginação obrigatórios ausentes (totalPagina)
+        {
+            "1": {
+                "succeeded": True,
+                "searchPageFilter": {
+                    "filtroPesquisa": "",
+                    "numeroPagina": 1,
+                    "tamanhoPagina": 5000,
+                    "totalRegistro": 1,
+                },
+                "data": [_registro_api(cnpj="10000001000190")],
+            },
+        },
+        # Campos de paginação obrigatórios ausentes (numeroPagina)
+        {
+            "1": {
+                "succeeded": True,
+                "searchPageFilter": {
+                    "filtroPesquisa": "",
+                    "tamanhoPagina": 5000,
+                    "totalRegistro": 1,
+                    "totalPagina": 1,
+                },
+                "data": [_registro_api(cnpj="10000001000190")],
+            },
+        },
     ],
 )
 def test_rejeita_paginacao_inconsistente_ou_cnpj_invalido(
@@ -240,11 +289,8 @@ def test_filtra_por_lista_opcional_de_municipios(tmp_path: Path) -> None:
         ]
     )
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=payload)
-
     saida = tmp_path / "postos_recorte.json"
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+    with _client_fixo(payload) as client:
         importar_postos_anp.main(
             [
                 "--municipios",
@@ -265,6 +311,20 @@ def test_filtra_por_lista_opcional_de_municipios(tmp_path: Path) -> None:
         "10.000.003/0001-89",
         "10.000.004/0001-23",
     ]
+
+
+def test_rejeita_municipios_vazios(tmp_path: Path) -> None:
+    payload = _pagina_api([_registro_api(cnpj="10000001000190")])
+    saida = tmp_path / "postos_pi.json"
+    with (
+        _client_fixo(payload) as client,
+        pytest.raises(ValueError, match="nenhum município válido"),
+    ):
+        importar_postos_anp.main(
+            ["--municipios", " , ", "--saida", str(saida), "--data-referencia", "2026-12-05"],
+            client=client,
+        )
+    assert not saida.exists()
 
 
 def test_mapeia_combustiveis_pi_ignora_aviacao_e_descarta_exclusivo_aviacao(tmp_path: Path) -> None:
@@ -293,11 +353,8 @@ def test_mapeia_combustiveis_pi_ignora_aviacao_e_descarta_exclusivo_aviacao(tmp_
         ]
     )
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=payload)
-
     saida = tmp_path / "postos_combustiveis.json"
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+    with _client_fixo(payload) as client:
         importar_postos_anp.main(
             ["--saida", str(saida), "--data-referencia", "2026-12-05"],
             client=client,
@@ -314,29 +371,57 @@ def test_mapeia_combustiveis_pi_ignora_aviacao_e_descarta_exclusivo_aviacao(tmp_
     assert bruto[1]["fuels"] == ["gasolina_comum"]
 
 
-def test_rejeita_produto_desconhecido(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [
+        ("-4.2820", "-41.7774"),
+        (None, None),
+    ],
+)
+def test_rejeita_produto_desconhecido(
+    tmp_path: Path, latitude: str | None, longitude: str | None
+) -> None:
     payload = _pagina_api(
         [
             _registro_api(
                 cnpj="10000001000190",
+                latitude=latitude,
+                longitude=longitude,
                 produtos=["GASOLINA C COMUM", "COMBUSTIVEL DESCONHECIDO"],
             )
         ]
     )
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=payload)
-
     saida = tmp_path / "postos_pi.json"
     with (
-        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        _client_fixo(payload) as client,
         pytest.raises(ValueError, match="produtos sem mapeamento"),
     ):
-        importar_postos_anp.main(["--saida", str(saida)], client=client)
+        importar_postos_anp.main(
+            ["--saida", str(saida), "--data-referencia", "2026-12-05"],
+            client=client,
+        )
     assert not saida.exists()
 
 
-def test_descarta_coordenadas_ausentes_ou_fora_do_pi_e_prioriza_coordenadas_manuais(
+@pytest.mark.parametrize("razao_social", [None, "", "   "])
+def test_rejeita_razao_social_vazia(tmp_path: Path, razao_social: str | None) -> None:
+    payload = _pagina_api(
+        [_registro_api(cnpj="10000001000190", razao_social=razao_social)]
+    )
+    saida = tmp_path / "postos_pi.json"
+    with (
+        _client_fixo(payload) as client,
+        pytest.raises(ValueError, match="razão social vazia"),
+    ):
+        importar_postos_anp.main(
+            ["--saida", str(saida), "--data-referencia", "2026-12-05"],
+            client=client,
+        )
+    assert not saida.exists()
+
+
+def test_descarta_coordenadas_ausentes_malformadas_ou_fora_do_pi_e_prioriza_manuais(
     tmp_path: Path,
 ) -> None:
     payload = _pagina_api(
@@ -351,6 +436,12 @@ def test_descarta_coordenadas_ausentes_ou_fora_do_pi_e_prioriza_coordenadas_manu
             _registro_api(cnpj="10000004000123", latitude="-4.2820", longitude="-41.7774"),
             # 5: coordenada válida na ANP e sobrescrita por --coordenadas
             _registro_api(cnpj="10000005000178", latitude="-4.2820", longitude="-41.7774"),
+            # 6: coordenada booleana da API (descartada sem erro)
+            _registro_api(cnpj="10000006000112", latitude=True, longitude=-41.7774),
+            # 7: coordenada não numérica da API (descartada sem erro)
+            _registro_api(cnpj="10000007000167", latitude="invalido", longitude="-41.7774"),
+            # 8: coordenada NaN da API (descartada sem erro)
+            _registro_api(cnpj="10000008000101", latitude="NaN", longitude="-41.7774"),
         ]
     )
     coordenadas = {
@@ -361,11 +452,8 @@ def test_descarta_coordenadas_ausentes_ou_fora_do_pi_e_prioriza_coordenadas_manu
     arq_coords = tmp_path / "coords.json"
     arq_coords.write_text(json.dumps(coordenadas), encoding="utf-8")
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=payload)
-
     saida = tmp_path / "postos_pi.json"
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+    with _client_fixo(payload) as client:
         importar_postos_anp.main(
             [
                 "--coordenadas",
@@ -401,36 +489,23 @@ def test_rejeita_coordenada_manual_invalida(
     arq_coords = tmp_path / "coords_invalidas.json"
     arq_coords.write_text(json.dumps({"10000001000190": entrada_invalida}), encoding="utf-8")
 
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=payload)
-
     saida = tmp_path / "postos_pi.json"
     with (
-        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+        _client_fixo(payload) as client,
         pytest.raises(ValueError, match="coordenadas inválidas"),
     ):
         importar_postos_anp.main(
-            ["--coordenadas", str(arq_coords), "--saida", str(saida)],
+            [
+                "--coordenadas",
+                str(arq_coords),
+                "--saida",
+                str(saida),
+                "--data-referencia",
+                "2026-12-05",
+            ],
             client=client,
         )
     assert not saida.exists()
-
-
-def _escrever_csv(caminho: Path, linhas: list[dict[str, str]]) -> None:
-    colunas = [
-        "UF",
-        "MUNICIPIO",
-        "CNPJ",
-        "RAZAOSOCIAL",
-        "ENDERECO",
-        "COMPLEMENTO",
-        "BAIRRO",
-        "DATAPUBLICACAO",
-    ]
-    corpo = [";".join(colunas)]
-    for linha in linhas:
-        corpo.append(";".join(linha.get(col, "") for col in colunas))
-    caminho.write_text("\n".join(corpo) + "\n", encoding="utf-8-sig")
 
 
 def test_modo_offline_com_api_json_nao_realiza_chamadas_http(tmp_path: Path) -> None:
@@ -584,7 +659,16 @@ def test_rejeita_divergencia_entre_csv_e_api(tmp_path: Path) -> None:
     saida = tmp_path / "postos_err.json"
     with pytest.raises(ValueError, match="data inconsistente"):
         importar_postos_anp.main(
-            ["--api-json", str(arq_api), "--csv", str(arq_csv), "--saida", str(saida)]
+            [
+                "--api-json",
+                str(arq_api),
+                "--csv",
+                str(arq_csv),
+                "--saida",
+                str(saida),
+                "--data-referencia",
+                "2026-12-05",
+            ]
         )
     assert not saida.exists()
 
@@ -615,7 +699,16 @@ def test_rejeita_cnpjs_divergentes_entre_csv_e_api(tmp_path: Path) -> None:
     saida = tmp_path / "postos_err.json"
     with pytest.raises(ValueError, match="CNPJs do CSV e da API não coincidem"):
         importar_postos_anp.main(
-            ["--api-json", str(arq_api), "--csv", str(arq_csv), "--saida", str(saida)]
+            [
+                "--api-json",
+                str(arq_api),
+                "--csv",
+                str(arq_csv),
+                "--saida",
+                str(saida),
+                "--data-referencia",
+                "2026-12-05",
+            ]
         )
     assert not saida.exists()
 
@@ -647,4 +740,3 @@ def test_uf_diferente_de_pi_usa_limites_do_brasil(tmp_path: Path) -> None:
     bruto = json.loads(saida.read_text(encoding="utf-8"))
     assert len(bruto) == 1
     assert bruto[0]["city"] == "Fortaleza"
-
