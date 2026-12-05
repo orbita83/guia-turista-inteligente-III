@@ -38,6 +38,13 @@ def viagem_para_itinerary(viagem: dict[str, Any]) -> Itinerary:
         if isinstance(item, dict) and item.get("nome")
     ][:19]
     guide = str(viagem.get("dicas_destino") or "").strip()
+    costs = route.get("custos")
+    if isinstance(costs, dict) and costs.get("total_completo") is False:
+        notice = "Custos e rateio parciais: os pedágios não estão completos; o valor não é o custo final da viagem."
+        if guide:
+            guide = guide[:MAX_ITINERARY_TEXT_LENGTH - len(notice) - 2] + "\n\n" + notice
+        else:
+            guide = notice
     # O guia completo fica somente no resumo; não o duplica nas atividades.
     if not activities and not guide:
         activities = [ItineraryActivity(title=f"Visita a {destination}"[:500])]

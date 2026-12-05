@@ -905,6 +905,11 @@ export function MapaRota({
             className="passenger-sharing-card"
             aria-label="Divisão de custos entre passageiros"
           >
+            {custos && !custos.totalCompleto && (
+              <p role="status">
+                Rateio parcial: os valores por passageiro não incluem todos os pedágios.
+              </p>
+            )}
             <div className="passenger-sharing-header">
               <div className="passenger-sharing-title">
                 <h4>Divisão de Custos entre Passageiros</h4>

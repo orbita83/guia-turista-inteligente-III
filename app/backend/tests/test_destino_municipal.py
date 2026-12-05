@@ -77,5 +77,5 @@ async def test_planejamento_nao_completa_com_capital(monkeypatch, tmp_path, city
         )
     assert result["atrativos"] == atrativos_por_destino(city, uf)
     assert result["atrativos_fonte"] != "guia_regional"
-    if not result["atrativos"]:
+    if not result["atrativos"] or status == "indisponivel":
         assert result["atrativos_status"] == status

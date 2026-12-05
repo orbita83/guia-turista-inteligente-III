@@ -255,6 +255,9 @@ describe('F02 — geometria confirmada', () => {
     expect(screen.getByText(/Passageiro 1:/)).toHaveTextContent('33,34');
     expect(screen.getByText(/Passageiro 2:/)).toHaveTextContent('33,33');
     expect(screen.getByText(/não é o custo final/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('region', { name: 'Divisão de custos entre passageiros' }),
+    ).toHaveTextContent('Rateio parcial: os valores por passageiro não incluem todos os pedágios.');
   });
 
   it('desenha somente séries altimétricas recebidas e mantém estado vazio sem dados', () => {
