@@ -2,8 +2,9 @@
 
 A data disponível é a publicação da autorização, não necessariamente a data
 em que ela foi concedida; é utilizada como aproximação documentada.
-Por padrão consulta a API pública de revendedores da ANP por UF, mantendo
-suporte opcional a entradas offline (--api-json, --csv e --coordenadas).
+Por padrão consulta a API pública de revendedores da ANP por UF, valida outliers
+municipais via Nominatim e mantém suporte a entradas offline e geocodificação
+opcional sob demanda.
 """
 
 import argparse
@@ -11,9 +12,13 @@ import csv
 import json
 import math
 import re
+import statistics
 import sys
+import time
 import unicodedata
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +26,18 @@ from typing import Any
 import httpx
 
 ANP_API_URL = "https://revendedoresapi.anp.gov.br/v1/combustivel"
+NOMINATIM_BASE_URL = "https://nominatim.openstreetmap.org"
+NOMINATIM_USER_AGENT = "guia-turista-inteligente/1.0 (catalogo-postos-anp)"
+NOMINATIM_INTERVALO_SEGUNDOS = 1.0
+RAIO_OUTLIER_MUNICIPIO_KM = 40.0
+MIN_PONTOS_MEDIANA_MUNICIPIO = 3
+CACHE_NOMINATIM_PADRAO = (
+    Path.home() / ".cache" / "guia-turista-inteligente" / "nominatim_cache.json"
+)
+CHAVES_MUNICIPIO_NOMINATIM = ("city", "town", "municipality", "village")
+TIPOS_CENTROIDE_NOMINATIM = frozenset(
+    {"municipality", "city", "town", "village", "administrative", "state", "county"}
+)
 
 PRODUTOS = {
     "GASOLINA C COMUM": "gasolina_comum",
@@ -46,9 +63,24 @@ LIMITE_LAT_BRASIL = (-33.75, 5.27)
 LIMITE_LON_BRASIL = (-73.99, -34.79)
 LIMITE_LAT_PIAUI = (-11.0, -2.5)
 LIMITE_LON_PIAUI = (-46.5, -40.0)
+RAIO_TERRA_KM = 6371.0
 
 PREPOSICOES_MUNICIPIO = frozenset({"da", "das", "de", "do", "dos", "e"})
 SAIDA = Path(__file__).resolve().parents[1] / "static/data/postos_pi.json"
+
+
+@dataclass(frozen=True)
+class _RegistroPreparado:
+    cnpj: str
+    legal_name: str
+    authorized_since: str
+    authorization_years: int
+    fuels: list[str]
+    address: str
+    city: str
+    municipio_norm: str
+    coord: tuple[float, float] | None
+    coord_manual: bool
 
 
 def texto(valor: str) -> str:
@@ -65,6 +97,14 @@ def formatar_municipio(valor: str) -> str:
         p if i > 0 and p in PREPOSICOES_MUNICIPIO else p.capitalize()
         for i, p in enumerate(palavras)
     )
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * RAIO_TERRA_KM * math.asin(math.sqrt(a))
 
 
 def limites_uf(uf: str) -> tuple[tuple[float, float], tuple[float, float]]:
@@ -226,18 +266,13 @@ def _carregar_coordenadas_manuais(
 
 def _carregar_api(
     api_json: Path | None,
-    client: httpx.Client | None,
+    client: httpx.Client,
     uf: str,
 ) -> dict[str, dict[str, Any]]:
     if api_json is not None:
         resposta = json.loads(api_json.read_text(encoding="utf-8"))
         return registros_api(resposta)
-    if client is None:
-        with httpx.Client(timeout=30.0) as novo_client:
-            paginas = buscar_paginas_api(novo_client, uf)
-    else:
-        paginas = buscar_paginas_api(client, uf)
-    return registros_api(paginas)
+    return registros_api(buscar_paginas_api(client, uf))
 
 
 def _carregar_csv(
@@ -260,13 +295,14 @@ def _carregar_csv(
     return {linha["CNPJ"].strip(): linha for linha in linhas}
 
 
-def _construir_registro(
+def _preparar_registro(
     cnpj: str,
     dado: dict[str, Any],
     linha_csv: dict[str, str] | None,
     coord: tuple[float, float] | None,
+    coord_manual: bool,
     referencia: date,
-) -> dict[str, Any] | None:
+) -> _RegistroPreparado | None:
     produtos_brutos = {str(p["produto"]).strip() for p in (dado.get("produtos") or [])}
     desconhecidos = produtos_brutos - PRODUTOS.keys() - PRODUTOS_AVIACAO
     if desconhecidos:
@@ -281,9 +317,8 @@ def _construir_registro(
     if not isinstance(razao_bruta, str) or not limpar_espacos(razao_bruta):
         raise ValueError(f"razão social vazia para {cnpj}")
     fuels = sorted({PRODUTOS[p] for p in produtos_brutos if p in PRODUTOS})
-    if not fuels or coord is None:
+    if not fuels:
         return None
-    lat, lon = coord
     anos = (
         referencia.year
         - publicada.year
@@ -302,16 +337,191 @@ def _construir_registro(
             str(dado.get("bairro") or ""),
         )
     endereco = ", ".join(limpar_espacos(x) for x in partes_endereco if x.strip())
+    municipio_bruto = str(dado["municipio"])
+    return _RegistroPreparado(
+        cnpj=cnpj,
+        legal_name=limpar_espacos(razao_bruta),
+        authorized_since=publicada.isoformat(),
+        authorization_years=anos,
+        fuels=fuels,
+        address=endereco,
+        city=formatar_municipio(municipio_bruto),
+        municipio_norm=texto(municipio_bruto),
+        coord=coord,
+        coord_manual=coord_manual,
+    )
+
+
+def _identificar_outliers_municipais(registros: Sequence[_RegistroPreparado]) -> set[str]:
+    por_municipio: dict[str, list[tuple[str, float, float]]] = defaultdict(list)
+    for reg in registros:
+        if not reg.coord_manual and reg.coord is not None:
+            por_municipio[reg.municipio_norm].append((reg.cnpj, reg.coord[0], reg.coord[1]))
+
+    outliers: set[str] = set()
+    for pontos in por_municipio.values():
+        if len(pontos) < MIN_PONTOS_MEDIANA_MUNICIPIO:
+            continue
+        med_lat = statistics.median(p[1] for p in pontos)
+        med_lon = statistics.median(p[2] for p in pontos)
+        for cnpj, lat, lon in pontos:
+            if _haversine_km(lat, lon, med_lat, med_lon) > RAIO_OUTLIER_MUNICIPIO_KM:
+                outliers.add(cnpj)
+    return outliers
+
+
+class _ClienteNominatim:
+    def __init__(
+        self,
+        client: httpx.Client,
+        cache_path: Path,
+        sleep_fn: Callable[[float], None],
+        clock_fn: Callable[[], float],
+    ) -> None:
+        self._client = client
+        self._cache_path = cache_path
+        self._sleep_fn = sleep_fn
+        self._clock_fn = clock_fn
+        self._ultimo_envio: float | None = None
+        self._reverse, self._search = self._carregar_cache()
+
+    def _carregar_cache(self) -> tuple[dict[str, list[str]], dict[str, list[float] | None]]:
+        if not self._cache_path.is_file():
+            return {}, {}
+        try:
+            bruto = json.loads(self._cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}, {}
+        if not isinstance(bruto, dict):
+            return {}, {}
+        reverse_bruto = bruto.get("reverse")
+        search_bruto = bruto.get("search")
+        reverse = dict(reverse_bruto) if isinstance(reverse_bruto, dict) else {}
+        search = dict(search_bruto) if isinstance(search_bruto, dict) else {}
+        return reverse, search
+
+    def _salvar_cache(self) -> None:
+        self._cache_path.parent.mkdir(parents=True, exist_ok=True)
+        conteudo = json.dumps(
+            {"reverse": self._reverse, "search": self._search},
+            ensure_ascii=False,
+            indent=2,
+        )
+        self._cache_path.write_text(conteudo + "\n", encoding="utf-8")
+
+    def _requisitar(self, path: str, params: dict[str, str]) -> Any:
+        if self._ultimo_envio is not None:
+            decorrido = self._clock_fn() - self._ultimo_envio
+            restante = NOMINATIM_INTERVALO_SEGUNDOS - decorrido
+            if restante > 0:
+                self._sleep_fn(restante)
+        try:
+            resposta = self._client.get(
+                f"{NOMINATIM_BASE_URL}{path}",
+                params=params,
+                headers={
+                    "User-Agent": NOMINATIM_USER_AGENT,
+                    "Accept-Language": "pt-BR",
+                },
+            )
+        except httpx.HTTPError:
+            return None
+        finally:
+            self._ultimo_envio = self._clock_fn()
+        if resposta.status_code != 200:
+            return None
+        try:
+            return resposta.json()
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _extrair_municipios(address: Any) -> list[str]:
+        if not isinstance(address, dict):
+            return []
+        return sorted(
+            {texto(str(address[k])) for k in CHAVES_MUNICIPIO_NOMINATIM if address.get(k)}
+        )
+
+    def validar_reverso(self, lat: float, lon: float, municipio_norm: str) -> bool:
+        chave = f"{lat:.6f},{lon:.6f}"
+        if chave in self._reverse:
+            nomes = self._reverse[chave]
+        else:
+            payload = self._requisitar(
+                "/reverse",
+                {
+                    "lat": f"{lat:.6f}",
+                    "lon": f"{lon:.6f}",
+                    "format": "jsonv2",
+                    "addressdetails": "1",
+                    "zoom": "10",
+                },
+            )
+            if not isinstance(payload, dict):
+                return False
+            nomes = self._extrair_municipios(payload.get("address"))
+            self._reverse[chave] = nomes
+            self._salvar_cache()
+        return municipio_norm in nomes
+
+    def geocodificar_endereco(
+        self, endereco: str, cidade: str, municipio_norm: str, uf: str
+    ) -> tuple[float, float] | None:
+        if not endereco.strip():
+            return None
+        chave = texto(f"{endereco}|{cidade}|{uf}")
+        if chave in self._search:
+            guardado = self._search[chave]
+            if isinstance(guardado, list) and len(guardado) == 2:
+                return float(guardado[0]), float(guardado[1])
+            return None
+
+        payload = self._requisitar(
+            "/search",
+            {
+                "q": f"{endereco}, {cidade}, {uf}, Brasil",
+                "format": "jsonv2",
+                "addressdetails": "1",
+                "limit": "1",
+                "countrycodes": "br",
+            },
+        )
+        if payload is None:
+            return None
+
+        coord: tuple[float, float] | None = None
+        if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+            item = payload[0]
+            addresstype = str(item.get("addresstype") or "").strip().lower()
+            tipo = str(item.get("type") or "").strip().lower()
+            if (
+                addresstype not in TIPOS_CENTROIDE_NOMINATIM
+                and tipo not in TIPOS_CENTROIDE_NOMINATIM
+            ):
+                candidata = coordenada_valida(item.get("lat"), item.get("lon"), uf)
+                nomes = self._extrair_municipios(item.get("address"))
+                if candidata is not None and municipio_norm in nomes:
+                    coord = candidata
+
+        self._search[chave] = [coord[0], coord[1]] if coord is not None else None
+        self._salvar_cache()
+        return coord
+
+
+def _serializar_registro(
+    reg: _RegistroPreparado, coord: tuple[float, float], referencia: date
+) -> dict[str, Any]:
     return {
-        "cnpj": _formatar_cnpj(cnpj),
-        "legal_name": limpar_espacos(razao_bruta),
-        "authorized_since": publicada.isoformat(),
-        "authorization_years": anos,
-        "fuels": fuels,
-        "address": endereco,
-        "city": formatar_municipio(str(dado["municipio"])),
-        "latitude": lat,
-        "longitude": lon,
+        "cnpj": _formatar_cnpj(reg.cnpj),
+        "legal_name": reg.legal_name,
+        "authorized_since": reg.authorized_since,
+        "authorization_years": reg.authorization_years,
+        "fuels": reg.fuels,
+        "address": reg.address,
+        "city": reg.city,
+        "latitude": coord[0],
+        "longitude": coord[1],
         "rating": None,
         "rating_source": None,
         "rating_collected_at": None,
@@ -348,6 +558,30 @@ def _construir_parser() -> argparse.ArgumentParser:
         help="JSON local opcional com sobrescritas de coordenadas por CNPJ (ou null para excluir)",
     )
     parser.add_argument(
+        "--validar-outliers",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Valida via Nominatim reverso coordenadas > 40 km da mediana do município (padrão: ativo)",
+    )
+    parser.add_argument(
+        "--validar-nominatim",
+        action="store_true",
+        default=False,
+        help="Valida via Nominatim reverso todas as coordenadas não manuais da ANP",
+    )
+    parser.add_argument(
+        "--geocodificar-faltantes",
+        action="store_true",
+        default=False,
+        help="Geocodifica via Nominatim os postos sem coordenada na ANP",
+    )
+    parser.add_argument(
+        "--cache-nominatim",
+        type=Path,
+        default=CACHE_NOMINATIM_PADRAO,
+        help="Arquivo de cache JSON em disco para respostas do Nominatim",
+    )
+    parser.add_argument(
         "--data-referencia",
         default=date.today().isoformat(),
         help="Data de obtenção dos dados, AAAA-MM-DD (padrão: hoje)",
@@ -361,8 +595,12 @@ def _construir_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None, *, client: httpx.Client | None = None) -> None:
-    args = _construir_parser().parse_args(argv)
+def _executar(
+    args: argparse.Namespace,
+    client: httpx.Client,
+    sleep_fn: Callable[[float], None],
+    clock_fn: Callable[[], float],
+) -> None:
     uf = args.uf.strip().upper()
     if not re.fullmatch(r"[A-Z]{2}", uf):
         raise ValueError(f"UF inválida: {args.uf}")
@@ -382,27 +620,81 @@ def main(argv: Sequence[str] | None = None, *, client: httpx.Client | None = Non
     }
     csv_por_cnpj = _carregar_csv(args.csv, uf, municipios, set(api))
 
-    saida: list[dict[str, Any]] = []
+    preparados: list[_RegistroPreparado] = []
     for cnpj, dado in api.items():
-        if cnpj in coordenadas_manuais:
-            coord = coordenadas_manuais[cnpj]
-        else:
-            coord = coordenada_valida(dado.get("latitude"), dado.get("longitude"), uf)
-        registro = _construir_registro(
+        coord_manual = cnpj in coordenadas_manuais
+        coord = (
+            coordenadas_manuais[cnpj]
+            if coord_manual
+            else coordenada_valida(dado.get("latitude"), dado.get("longitude"), uf)
+        )
+        reg = _preparar_registro(
             cnpj,
             dado,
             csv_por_cnpj.get(cnpj),
             coord,
+            coord_manual,
             referencia,
         )
-        if registro is not None:
-            saida.append(registro)
+        if reg is not None:
+            preparados.append(reg)
+
+    outliers = _identificar_outliers_municipais(preparados) if args.validar_outliers else set()
+    precisa_nominatim = bool(
+        (args.validar_nominatim and any(not r.coord_manual and r.coord is not None for r in preparados))
+        or outliers
+        or (args.geocodificar_faltantes and any(not r.coord_manual and r.coord is None for r in preparados))
+    )
+    nominatim = (
+        _ClienteNominatim(client, args.cache_nominatim, sleep_fn, clock_fn)
+        if precisa_nominatim
+        else None
+    )
+
+    saida: list[dict[str, Any]] = []
+    for reg in preparados:
+        coord_final = reg.coord
+        if not reg.coord_manual:
+            if (
+                coord_final is not None
+                and nominatim is not None
+                and (args.validar_nominatim or reg.cnpj in outliers)
+                and not nominatim.validar_reverso(
+                    coord_final[0], coord_final[1], reg.municipio_norm
+                )
+            ):
+                coord_final = None
+            elif (
+                coord_final is None
+                and nominatim is not None
+                and args.geocodificar_faltantes
+            ):
+                coord_final = nominatim.geocodificar_endereco(
+                    reg.address, reg.city, reg.municipio_norm, uf
+                )
+        if coord_final is not None:
+            saida.append(_serializar_registro(reg, coord_final, referencia))
 
     if not saida:
         raise ValueError("nenhum posto com coordenada válida; arquivo não gerado")
     args.saida.parent.mkdir(parents=True, exist_ok=True)
     args.saida.write_text(json.dumps(saida, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Consultados: {len(api)}; incluídos: {len(saida)}")
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    client: httpx.Client | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    clock_fn: Callable[[], float] = time.monotonic,
+) -> None:
+    args = _construir_parser().parse_args(argv)
+    if client is None:
+        with httpx.Client(timeout=30.0) as novo_client:
+            _executar(args, novo_client, sleep_fn, clock_fn)
+    else:
+        _executar(args, client, sleep_fn, clock_fn)
 
 
 if __name__ == "__main__":
