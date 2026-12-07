@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.dependencies import get_current_user, get_storage
 from app.schemas.streaming import GuideStreamRequest
 from app.services.guide import stream_guide_with_diagnostics
+from app.services.idioma import resolver_idioma
 
 router = APIRouter(prefix='/api/v1/roteiros', tags=['roteiros'])
 _locks_guard = asyncio.Lock()
@@ -118,8 +119,9 @@ async def stream_guide(
     settings = get_settings()
     started = perf_counter()
     request_id = _resolve_request_id(request)
+    idioma = resolver_idioma(request.headers.get('accept-language'))
     context = payload.model_dump(exclude_none=True)
-    key = f'{user["id"]}:{json.dumps(context, sort_keys=True, ensure_ascii=False).casefold()}'
+    key = f'{user["id"]}:{idioma}:{json.dumps(context, sort_keys=True, ensure_ascii=False).casefold()}'
     async with _locks_guard:
         if key in _active_requests:
             _observe(request, 'conflict', started)
@@ -128,8 +130,11 @@ async def stream_guide(
 
     async def events() -> AsyncIterator[str]:
         stream = stream_guide_with_diagnostics(
-            payload.destino, api_key=settings.gemini_api_key,
-            timeout_seconds=settings.gemini_timeout_seconds, context=context,
+            payload.destino,
+            api_key=settings.gemini_api_key,
+            timeout_seconds=settings.gemini_timeout_seconds,
+            context=context,
+            accept_language=idioma,
         )
         pending: asyncio.Task | None = None
         first_chunk = False

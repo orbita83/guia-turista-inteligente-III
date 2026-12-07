@@ -57,7 +57,6 @@ export function telemetrySnapshotFixture(
     sessionIdentityId: 'fixture-user',
     recordedAt: '2026-10-26T12:00:00.000Z',
     route: routeFixture,
-    apiTimeMs: available(480),
     totalTimeMs: available(620),
     requestId: available('abcd1234-5678-90ef-abcd-123456789ef0'),
     providers: providersFixture,

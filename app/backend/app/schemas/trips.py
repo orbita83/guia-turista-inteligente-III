@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from pydantic import (
@@ -14,6 +15,7 @@ from pydantic import (
 )
 
 from app.schemas.roteiros import ParametrosVeiculo
+from app.services.trips import sanitize_input
 
 UFS_BRASIL: frozenset[str] = frozenset(
     {
@@ -63,13 +65,28 @@ def _normalizar_uf(valor: object) -> object:
     return uf
 
 
+MENSAGEM_TEXTO_INVALIDO = "Informe um texto válido, sem marcação ou caracteres de controle."
+_CONTROLES_BIDI_E_INVISIVEIS = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+_ESQUEMA_PERIGOSO = re.compile(r"^\s*(?:javascript|vbscript|data)\s*:", re.IGNORECASE)
+
+
+def higienizar_texto_livre(valor: str, max_length: int) -> str:
+    """Limpa texto livre do usuário; se nada útil sobrar, rejeita em vez de usar o bruto (#3)."""
+    sem_invisiveis = _CONTROLES_BIDI_E_INVISIVEIS.sub("", valor)
+    texto = sanitize_input(sem_invisiveis, max_length=max_length)
+    if not texto or _ESQUEMA_PERIGOSO.match(texto):
+        raise ValueError(MENSAGEM_TEXTO_INVALIDO)
+    return texto
+
+
 def _normalizar_cidade(valor: object) -> object:
     if not isinstance(valor, str):
         return valor
     cidade = valor.strip()
     if not cidade:
         raise ValueError("O nome da cidade não pode ser vazio ou conter apenas espaços.")
-    return cidade
+    # Sem truncar: o limite de tamanho do Field continua rejeitando texto longo.
+    return higienizar_texto_livre(cidade, max_length=len(cidade))
 
 
 class TripCreateRequest(BaseModel):
@@ -179,6 +196,28 @@ class ViagemLegada(ModeloViagemLegado):
     percurso: PercursoViagem | None = None
     dicas_destino: str | None = None
     diagnostico_ia: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def serializar_sem_telemetria_interna(self, handler: Any) -> dict[str, Any]:
+        """Mantém só campos informados e remove tempos internos por etapa da resposta pública (#3).
+
+        O estado dos provedores (`telemetria.provedores`) continua: é conteúdo exibido ao usuário.
+        """
+        dados = handler(self)
+        extras = set(self.__pydantic_extra__ or {})
+        publicos = {
+            chave: valor
+            for chave, valor in dados.items()
+            if chave in self.model_fields_set or chave in extras
+        }
+        telemetria = publicos.get("telemetria")
+        if isinstance(telemetria, dict):
+            publicos["telemetria"] = {
+                chave: valor
+                for chave, valor in telemetria.items()
+                if chave == "provedores"
+            }
+        return publicos
 
 
 class TripCreateResponse(BaseModel):

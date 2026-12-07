@@ -17,7 +17,6 @@ from app.schemas.roteiros import AjusteRelevo
 from app.services.altimetria_service import obter_perfil_topografico
 from app.services.atrativos import (
     atrativos_por_destino,
-    atrativos_por_uf,
     enriquecer_viagem_legada,
 )
 from app.services.atrativos_osm import buscar_atrativos_osm
@@ -99,17 +98,18 @@ async def plan_trip(
     open_elevation_api_key: str = "",
     overpass_url: str = "https://overpass-api.de/api/interpreter",
     persist: bool = True,
+    accept_language: str | None = None,
 ) -> dict[str, Any]:
     """Planeja a viagem; permite ao router adiar a persistência para BackgroundTasks."""
     planning_started_at = perf_counter()
     local_timer = _LocalProcessingTimer()
     user_id = str(user["id"])
     origin_city = (
-        sanitize_input(form.get("origem_cidade", "")) or form.get("origem_cidade", "")
+        sanitize_input(form.get("origem_cidade", ""))
     ).strip()
     origin_state = form.get("origem_uf", "").strip().upper()
     destination_city = (
-        sanitize_input(form.get("destino_cidade", "")) or form.get("destino_cidade", "")
+        sanitize_input(form.get("destino_cidade", ""))
     ).strip()
     destination_state = form.get("destino_uf", "").strip().upper()
     if not origin_city or not destination_city:
@@ -161,11 +161,6 @@ async def plan_trip(
         return await get_weather(client, latitude_destination, longitude_destination)
 
     local_attractions = atrativos_por_destino(destination_city, destination_state)
-    if not local_attractions and destination_name:
-        res_city, sep, res_uf = destination_name.rpartition(" - ")
-        if sep:
-            local_attractions = atrativos_por_destino(res_city, res_uf)
-
     async def measured_attractions() -> tuple[list[dict[str, Any]], str, str]:
         if local_attractions and any(item.get("categoria") == "gastronomia" for item in local_attractions):
             return local_attractions, "disponivel", "catalogo_local"
@@ -176,20 +171,12 @@ async def plan_trip(
         additions = [item for item in mapped if item["nome"].casefold() not in existing_names]
         combined = local_attractions + additions
         if combined:
-            if not any(item.get("categoria") == "gastronomia" for item in combined):
-                regional = atrativos_por_uf(destination_state)
-                reg_gastro = [item for item in regional if item.get("categoria") == "gastronomia"]
-                if reg_gastro:
-                    combined = combined + reg_gastro
             source = (
                 "catalogo_local+openstreetmap" if local_attractions and additions
                 else "catalogo_local" if local_attractions
                 else "openstreetmap"
             )
             return combined, "disponivel", source
-        regional = atrativos_por_uf(destination_state)
-        if regional:
-            return regional, "disponivel", "guia_regional"
         return [], mapped_status, "openstreetmap"
 
     local_timer.pause()
@@ -232,11 +219,16 @@ async def plan_trip(
             context["clima"] = weather
             context["atrativos"] = [item["nome"] for item in attractions if item.get("categoria") != "gastronomia"]
             context["gastronomia"] = [item["nome"] for item in attractions if item.get("categoria") == "gastronomia"]
+        kwargs: dict[str, Any] = {}
+        if context:
+            kwargs["context"] = context
+        if accept_language and accept_language != "pt-BR":
+            kwargs["accept_language"] = accept_language
         return await get_guide_with_diagnostics(
             destination_name,
             api_key=gemini_api_key,
             timeout_seconds=gemini_timeout_seconds,
-            **({"context": context} if context else {}),
+            **kwargs,
         )
 
     async def measured_elevations() -> tuple[dict[str, Any] | None, float | None]:
@@ -269,7 +261,7 @@ async def plan_trip(
         _measure(circuit_breakers["guide"].call(
             measured_guide,
             fallback=lambda: fallback_guide_with_diagnostics(
-                destination_name, "circuito_aberto"
+                destination_name, "circuito_aberto", accept_language
             ),
             is_failure=lambda result: (
                 result[1].get("fallback_utilizado") is True

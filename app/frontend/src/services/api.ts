@@ -1,4 +1,5 @@
 import { API_BASE_URL } from '../config';
+import { obterIdiomaAtual } from '../hooks/useIdioma';
 import type {
   AvailableValue,
   PlanningResponseMetadata,
@@ -17,8 +18,6 @@ export interface SessionResponse {
   session_started_at?: string | null;
   session_duration_ms?: number | null;
   visitor_remaining_ms?: number | null;
-  telemetria_operacional?: unknown;
-  operationalTelemetry?: OperationalTelemetry;
 }
 
 export interface TripsResponse {
@@ -36,6 +35,8 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly fieldErrors: Readonly<Record<string, string>> = {},
+    /** Código de rastreio para o suporte: `trace_id` do corpo ou `X-Request-ID`. */
+    readonly traceId?: string,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -91,40 +92,6 @@ export async function buscarMunicipiosIbge(signal?: AbortSignal): Promise<unknow
   );
   if (!response.ok) throw new Error(`O catálogo do IBGE respondeu com HTTP ${response.status}.`);
   return response.json();
-}
-
-export interface OperationalTelemetry {
-  uptimeSeconds: number;
-  totalPersistedTrips: number;
-}
-
-export function parseOperationalTelemetry(value: unknown): OperationalTelemetry {
-  const fields = recordValue(value);
-  const uptime = fields?.uptime_seconds;
-  const total = fields?.total_roteiros_persistidos;
-  if (
-    typeof uptime !== 'number' ||
-    !Number.isFinite(uptime) ||
-    uptime < 0 ||
-    typeof total !== 'number' ||
-    !Number.isSafeInteger(total) ||
-    total < 0
-  ) {
-    throw new ApiContractError('Resposta de telemetria operacional inválida.');
-  }
-  return { uptimeSeconds: uptime, totalPersistedTrips: total };
-}
-
-export async function obterTelemetriaOperacional(
-  signal?: AbortSignal,
-): Promise<OperationalTelemetry> {
-  const response = await fetch(`${API_BASE_URL}/operacao/telemetria`, {
-    signal,
-    credentials: 'include',
-    headers: { Accept: 'application/json' },
-  });
-  if (!response.ok) throw new Error(`Telemetria operacional: HTTP ${response.status}`);
-  return parseOperationalTelemetry(await response.json());
 }
 
 /** Verifica apenas a saúde do processo da API; não representa provedores externos. */
@@ -309,9 +276,12 @@ function parsePlanTripResponse(value: unknown): Omit<PlanTripResponse, 'metadata
   };
 }
 
-function requestHeaders(init?: RequestInit): Headers {
+export function requestHeaders(init?: RequestInit): Headers {
   const headers = new Headers(init?.headers);
   headers.set('Accept', 'application/json');
+  if (!headers.has('Accept-Language')) {
+    headers.set('Accept-Language', obterIdiomaAtual());
+  }
   if (init?.body) headers.set('Content-Type', 'application/json');
   return headers;
 }
@@ -320,6 +290,7 @@ async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let message = `O servidor respondeu com HTTP ${response.status}.`;
     let fieldErrors: Record<string, string> = {};
+    let traceId: string | undefined;
     try {
       const payload: unknown = await response.json();
       if (payload && typeof payload === 'object' && 'detail' in payload) {
@@ -327,17 +298,27 @@ async function parseResponse<T>(response: Response): Promise<T> {
         message = typeof detail === 'string' ? detail : message;
         if (response.status === 422) fieldErrors = parseValidationErrors(detail);
       }
+      if (payload && typeof payload === 'object' && 'trace_id' in payload) {
+        const bodyTrace = parseRequestId(
+          typeof payload.trace_id === 'string' ? payload.trace_id : null,
+        );
+        if (bodyTrace.available) traceId = bodyTrace.value;
+      }
     } catch {
       // Mantém uma mensagem segura quando não há corpo JSON legível.
     }
-    throw new ApiError(message, response.status, fieldErrors);
+    if (!traceId) {
+      const headerTrace = parseRequestId(response.headers.get('X-Request-ID'));
+      if (headerTrace.available) traceId = headerTrace.value;
+    }
+    throw new ApiError(message, response.status, fieldErrors, traceId);
   }
 
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     credentials: 'include',
@@ -348,16 +329,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 function unavailable(reason: 'missing' | 'invalid'): AvailableValue<never> {
   return { available: false, reason };
-}
-
-export function parseProcessTime(value: string | null): AvailableValue<number> {
-  if (value === null || value.trim() === '') return unavailable('missing');
-  const normalized = value.trim();
-  if (!/^\d+(?:\.\d+)?ms$/.test(normalized)) return unavailable('invalid');
-  const milliseconds = Number(normalized.slice(0, -2));
-  return Number.isFinite(milliseconds) && milliseconds >= 0
-    ? { available: true, value: milliseconds }
-    : unavailable('invalid');
 }
 
 export function parseRequestId(value: string | null): AvailableValue<string> {
@@ -374,18 +345,7 @@ export function parseRequestId(value: string | null): AvailableValue<string> {
 }
 
 export async function carregarSessao(signal?: AbortSignal): Promise<SessionResponse> {
-  // A própria sessão já é consultada no bootstrap; aproveita as métricas do mesmo backend.
-  const session = await request<SessionResponse>('/auth/session', { signal });
-  if (!session.telemetria_operacional) return session;
-  try {
-    return {
-      ...session,
-      operationalTelemetry: parseOperationalTelemetry(session.telemetria_operacional),
-    };
-  } catch {
-    // Contrato legado ou inválido: uma consulta independente pode diagnosticar a falha.
-    return session;
-  }
+  return request<SessionResponse>('/auth/session', { signal });
 }
 
 export function autenticarComGoogle(credential: string): Promise<{ usuario: Usuario }> {
@@ -426,7 +386,6 @@ export async function criarViagem(
     credentials: 'include',
     headers: requestHeaders(init),
   });
-  const apiTimeMs = parseProcessTime(response.headers.get('X-Process-Time'));
   const requestId = parseRequestId(response.headers.get('X-Request-ID'));
   const payload = parsePlanTripResponse(await parseResponse<unknown>(response));
   const elapsed = performance.now() - startedAt;
@@ -435,7 +394,7 @@ export async function criarViagem(
       ? { available: true, value: elapsed }
       : { available: false, reason: 'invalid' };
 
-  return { ...payload, metadata: { apiTimeMs, totalTimeMs, requestId } };
+  return { ...payload, metadata: { totalTimeMs, requestId } };
 }
 
 export function excluirViagem(tripId: string): Promise<void> {

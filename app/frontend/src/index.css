@@ -11,3 +11,7 @@
 @import './styles/responsive.css';
 @import './styles/session-header.css';
 @import './styles/guia.css';
+@import './styles/postos.css';
+@import './styles/chat.css';
+@import './styles/despacho.css';
+@import './styles/erro-amigavel.css';

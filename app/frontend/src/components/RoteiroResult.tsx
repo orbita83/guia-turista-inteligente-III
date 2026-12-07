@@ -140,12 +140,26 @@ export function RoteiroResult({
   const [filtroAtrativo, setFiltroAtrativo] = useState<FiltroAtrativo>('todos');
 
   // Atrativos do destino
-  const todosAtrativos = useMemo(() => viagem.atrativos ?? [], [viagem.atrativos]);
+  const todosAtrativos = useMemo(
+    () => (viagem.atrativosFonte === 'guia_regional' ? [] : (viagem.atrativos ?? [])),
+    [viagem.atrativos, viagem.atrativosFonte],
+  );
 
   // Estatísticas de visita
   const totalAtrativos = todosAtrativos.length;
   const totalPontos = todosAtrativos.filter((item) => item.categoria !== 'gastronomia').length;
   const totalGastronomia = totalAtrativos - totalPontos;
+  const consultaIndisponivel = viagem.atrativosStatus === 'indisponivel';
+  const municipioNaoIdentificado = viagem.atrativosStatus === 'municipio_nao_identificado';
+  const consultaFalhou = consultaIndisponivel || municipioNaoIdentificado;
+  const mensagemConsulta = consultaIndisponivel
+    ? `Não foi possível consultar os atrativos e restaurantes de ${viagem.destino} agora.`
+    : municipioNaoIdentificado
+      ? `Não foi possível identificar a área municipal de ${viagem.destino}. Confira a cidade e a UF no formulário e planeje novamente.`
+      : `Ainda não há atrativos catalogados para ${viagem.destino}.`;
+  const mensagemGrupoIndisponivel = municipioNaoIdentificado
+    ? 'Dados indisponíveis: o município do destino não foi identificado.'
+    : 'Dados indisponíveis: não foi possível concluir a consulta.';
   const visitadosCount = useMemo(
     () => todosAtrativos.filter((a) => idsVisitados.includes(a.id)).length,
     [todosAtrativos, idsVisitados],
@@ -574,22 +588,18 @@ export function RoteiroResult({
       </article>
       <section className="attractions-section" aria-label="Atrativos e gastronomia do destino">
         {/* TODO(integracao): reconciliar visitas com a resposta PATCH e com o histórico após recarga. */}
-        {totalAtrativos === 0 && (
+        {(totalAtrativos === 0 || consultaFalhou) && (
           <div className="attractions-header">
             <div className="attractions-title-box">
               <h3 id="attractions-title">Atrativos & Gastronomia</h3>
               <p>Descubra e marque os locais e pratos que você já conheceu.</p>
-              <p role="status">
-                {viagem.atrativosStatus === 'indisponivel'
-                  ? `A consulta de locais para ${viagem.destino} está indisponível.`
-                  : viagem.atrativosStatus === 'municipio_nao_identificado'
-                    ? `Não foi possível identificar a área municipal de ${viagem.destino}.`
-                    : `Ainda não há atrativos catalogados para ${viagem.destino}.`}
-              </p>
+              <p role="status">{mensagemConsulta}</p>
               <p className="attractions-catalog-hint">
-                {viagem.atrativosFonte?.includes('openstreetmap')
-                  ? 'A consulta usa locais mapeados no município; a cobertura pode ser incompleta.'
-                  : 'O catálogo local ainda não cobre este destino. Nenhum local de outra cidade será apresentado como se fosse daqui.'}
+                {consultaFalhou
+                  ? 'A indisponibilidade da consulta não significa que o destino não tenha locais catalogados.'
+                  : viagem.atrativosFonte?.includes('openstreetmap')
+                    ? 'A consulta usa locais mapeados no município; a cobertura pode ser incompleta.'
+                    : 'O catálogo local ainda não cobre este destino. Nenhum local de outra cidade será apresentado como se fosse daqui.'}
               </p>
             </div>
           </div>
@@ -672,7 +682,9 @@ export function RoteiroResult({
             </h4>
             <p>Principais atrativos selecionados no destino.</p>
             <span className="attractions-count-pill">
-              {totalPontos} {totalPontos === 1 ? 'local' : 'locais'}
+              {consultaFalhou && totalPontos === 0
+                ? 'Dados indisponíveis'
+                : `${totalPontos} ${totalPontos === 1 ? 'local' : 'locais'}`}
             </span>
           </div>
           {pontosTuristicos.length > 0 ? (
@@ -681,7 +693,9 @@ export function RoteiroResult({
             <p className="attractions-group-empty">
               {totalPontos
                 ? 'Nenhum ponto turístico corresponde ao filtro selecionado.'
-                : 'Sem pontos turísticos catalogados para este destino.'}
+                : consultaFalhou
+                  ? mensagemGrupoIndisponivel
+                  : 'Sem pontos turísticos catalogados para este destino.'}
             </p>
           )}
         </div>
@@ -694,7 +708,9 @@ export function RoteiroResult({
             </h4>
             <p>Sugestões gastronômicas recomendadas no destino.</p>
             <span className="attractions-count-pill">
-              {totalGastronomia} {totalGastronomia === 1 ? 'opção' : 'opções'}
+              {consultaFalhou && totalGastronomia === 0
+                ? 'Dados indisponíveis'
+                : `${totalGastronomia} ${totalGastronomia === 1 ? 'opção' : 'opções'}`}
             </span>
           </div>
           {gastronomia.length > 0 ? (
@@ -703,7 +719,9 @@ export function RoteiroResult({
             <p className="attractions-group-empty">
               {totalGastronomia
                 ? 'Nenhuma opção gastronômica corresponde ao filtro selecionado.'
-                : 'Sem restaurantes catalogados para este destino.'}
+                : consultaFalhou
+                  ? mensagemGrupoIndisponivel
+                  : 'Sem restaurantes catalogados para este destino.'}
             </p>
           )}
         </div>

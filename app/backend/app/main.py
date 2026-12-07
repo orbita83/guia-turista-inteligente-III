@@ -1,7 +1,9 @@
+import logging
 import re
 import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from importlib import import_module
 from time import monotonic, perf_counter
 from typing import Any
@@ -19,17 +21,31 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
-from starlette.concurrency import run_in_threadpool
+from starlette.background import BackgroundTask
 from starlette.datastructures import Headers
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.circuit_breaker import CircuitBreaker, CircuitState
 from app.core.config import get_settings
-from app.core.dependencies import get_current_user
-from app.core.operational import operational_snapshot
 from app.core.storage import TripStorage
-from app.routers import auth, streaming, trips
+from app.routers import auth, chat, despacho, postos, streaming, suporte, trips
+from app.routers.suporte import exigir_chave_suporte
+from app.services.events import (
+    construir_evento_dlq,
+    publicar_evento,
+    resolver_idioma_seguro,
+)
+
+logging.basicConfig(
+    level=logging.WARNING,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logging.getLogger("app").setLevel(logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+logger = logging.getLogger(__name__)
 
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
@@ -117,6 +133,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # o pool de conexões ainda é fechado.
         app.state.trip_storage = TripStorage(settings.trips_file)
         app.state.started_at = monotonic()
+        app.state.started_at_utc = datetime.now(UTC)
         app.state.circuit_breakers = build_circuit_breakers()
         app.state.stream_observer = STREAM_METRICS
         yield
@@ -124,12 +141,40 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await app.state.http_client.aclose()
 
 
+OPENAPI_TAGS = [
+    {"name": "autenticação", "description": "Sessão e autenticação de usuários."},
+    {"name": "roteiros", "description": "Planejamento, histórico e streaming de roteiros."},
+    {"name": "operação", "description": "Saúde, prontidão e métricas do processo."},
+    {"name": "suporte", "description": "Endpoints operacionais de suporte em /api/v1/suporte (spec 003)."},
+    {"name": "postos", "description": "Consulta de postos ANP em /api/v1/postos (spec 003)."},
+    {"name": "chat", "description": "Diálogo com IA para montagem de roteiro em /api/v1/chat (spec 003)."},
+    {"name": "despacho", "description": "Despacho multicanal de roteiros em /api/v1/despacho (spec 003)."},
+]
+
+AMBIENTES_SEM_DOCUMENTACAO = frozenset({"production", "staging"})
+
+
+def documentacao_api_config(app_env: str) -> dict[str, str | None]:
+    """Desliga /docs, /redoc e /openapi.json fora do ambiente local (defesa além do túnel)."""
+    if app_env in AMBIENTES_SEM_DOCUMENTACAO:
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
+
+
 settings = get_settings()
+_documentacao = documentacao_api_config(settings.app_env)
 app = FastAPI(
     title="Guia do Turista Inteligente API",
     version="1.0.0",
     lifespan=lifespan,
+    openapi_tags=OPENAPI_TAGS,
+    docs_url=_documentacao["docs_url"],
+    redoc_url=_documentacao["redoc_url"],
+    openapi_url=_documentacao["openapi_url"],
 )
+app.state.http_requests_counter = HTTP_REQUESTS
+app.state.http_latency_histogram = HTTP_LATENCY
+app.state.get_in_flight_requests = _current_active_http_requests
 app.add_middleware(
     SessionMiddleware,
     secret_key=settings.secret_key,
@@ -144,11 +189,15 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-Request-ID"],
-    expose_headers=["X-Process-Time", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
 app.include_router(auth.router)
 app.include_router(trips.router)
 app.include_router(streaming.router)
+app.include_router(suporte.router)
+app.include_router(postos.router)
+app.include_router(chat.router)
+app.include_router(despacho.router)
 
 
 def _request_id(scope: Scope) -> str:
@@ -179,7 +228,9 @@ class RequestObservabilityMiddleware:
         started_at = perf_counter()
         _adjust_active_http_requests(1)
         request_id = _request_id(scope)
-        scope.setdefault("state", {})["request_id"] = request_id
+        state = scope.setdefault("state", {})
+        state["request_id"] = request_id
+        state["request_started_at"] = started_at
         status_code = 500
         metrics_recorded = False
 
@@ -202,18 +253,13 @@ class RequestObservabilityMiddleware:
             nonlocal status_code
             if message["type"] == "http.response.start":
                 status_code = message["status"]
-                elapsed = perf_counter() - started_at
+                # Latência fica só nas métricas internas; X-Process-Time não é publicado (#3).
                 headers = [
                     (name, value)
                     for name, value in message.get("headers", [])
                     if name.lower() not in {b"x-process-time", b"x-request-id"}
                 ]
-                headers.extend(
-                    (
-                        (b"x-process-time", f"{elapsed * 1000:.3f}ms".encode()),
-                        (b"x-request-id", request_id.encode("ascii")),
-                    )
-                )
+                headers.append((b"x-request-id", request_id.encode("ascii")))
                 message = {**message, "headers": headers}
                 record_metrics()
             await send(message)
@@ -226,6 +272,50 @@ class RequestObservabilityMiddleware:
 
 
 app.add_middleware(RequestObservabilityMiddleware)
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Converte exceções não tratadas em resposta pública mínima e envia alerta à DLQ."""
+    trace_id = getattr(request.state, "request_id", None) or _request_id(request.scope)
+    route = _route_template(request.scope)
+    language = resolver_idioma_seguro(request.headers.get("accept-language"))
+
+    logger.error(
+        "Exceção não tratada capturada method=%s route=%s trace_id=%s error_type=%s",
+        request.method,
+        route,
+        trace_id,
+        type(exc).__name__,
+    )
+
+    payload = construir_evento_dlq(
+        exc=exc,
+        trace_id=trace_id,
+        method=request.method,
+        route=route,
+        status_code=500,
+        language=language,
+        is_test=False,
+    )
+
+    response_headers: dict[str, str] = {"X-Request-ID": trace_id}
+    origin = request.headers.get("origin")
+    if origin and origin in get_settings().allowed_origins:
+        response_headers["Access-Control-Allow-Origin"] = origin
+        response_headers["Access-Control-Allow-Credentials"] = "true"
+        response_headers["Access-Control-Expose-Headers"] = "X-Request-ID"
+        response_headers["Vary"] = "Origin"
+
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": "Algo deu errado. Informe o código ao suporte.",
+            "trace_id": trace_id,
+        },
+        headers=response_headers,
+        background=BackgroundTask(publicar_evento, "turismo-dlq", payload),
+    )
 
 
 @app.get("/healthz", tags=["operação"])
@@ -244,26 +334,13 @@ async def readyz(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ready"})
 
 
-@app.get("/api/v1/operacao/telemetria", tags=["operação"])
-async def operational_telemetry(
-    request: Request,
-    _user: dict[str, Any] = Depends(get_current_user),  # noqa: B008
-) -> dict[str, Any]:
-    """Métricas operacionais: uptime deste processo e roteiros persistidos globalmente.
-
-    Roteiros voláteis de visitantes não entram no contador.
-    """
-    return await run_in_threadpool(
-        operational_snapshot,
-        request.app.state.trip_storage,
-        request.app.state.started_at,
-        active_http_requests=_current_active_http_requests(),
-    )
-
-
-@app.get("/circuits", tags=["operação"])
+@app.get(
+    "/circuits",
+    tags=["operação"],
+    dependencies=[Depends(exigir_chave_suporte)],
+)
 async def circuits(request: Request) -> dict[str, list[dict[str, Any]]]:
-    """Estado atual de cada disjuntor de circuito (diagnóstico)."""
+    """Estado de cada disjuntor (diagnóstico); exige X-Support-Key como /api/v1/suporte."""
     breakers: dict[str, CircuitBreaker] = request.app.state.circuit_breakers
     return {"circuit_breakers": [b.status() for b in breakers.values()]}
 
