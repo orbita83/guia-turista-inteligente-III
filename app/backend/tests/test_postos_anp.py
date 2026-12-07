@@ -196,6 +196,12 @@ def test_br343_com_catalogo_real(
     arquivo = Path(os.getenv("POSTOS_ANP_TEST_CATALOGO", str(DADOS / "postos_pi.json")))
     if not arquivo.is_file() and not os.getenv("POSTOS_ANP_TEST_CATALOGO"):
         pytest.skip("Base real da issue #8 ainda não disponível neste checkout.")
+    catalogo_bruto = json.loads(arquivo.read_text(encoding="utf-8"))
+    cidade_por_cnpj = {item["cnpj"]: item["city"] for item in catalogo_bruto}
+    # Outliers divergentes removidos pelo importador: Piripiri->Teresina e Cap. de Campos->Piracuruca.
+    assert "37.450.826/0001-62" not in cidade_por_cnpj
+    assert "31.365.811/0001-10" not in cidade_por_cnpj
+
     shutil.copyfile(arquivo, catalogo / "postos_pi.json")
     monkeypatch.setattr(get_settings(), "app_env", "production")
     _autenticar(cliente)
@@ -205,10 +211,23 @@ def test_br343_com_catalogo_real(
     _validar_contrato(200, dados)
     postos = dados["postos"]
     assert any(posto["cnpj"] == "04.661.353/0001-93" for posto in postos)
+    cidades_retornadas = {cidade_por_cnpj[posto["cnpj"]] for posto in postos}
+    assert {"Teresina", "Altos", "Campo Maior", "Piripiri"} <= cidades_retornadas
+    assert not any(
+        "aviacao" in combustivel or "querosene" in combustivel
+        for posto in postos
+        for combustivel in posto["fuels"]
+    )
     assert all(posto["distance_from_route_km"] <= 2 for posto in postos)
     assert [posto["rank"] for posto in postos] == list(range(1, len(postos) + 1))
     chaves = [
-        (p["rating"] is None, -(p["rating"] or 0), -p["authorization_years"], p["distance_from_route_km"])
+        (
+            p["rating"] is None,
+            -(p["rating"] or 0),
+            -p["authorization_years"],
+            p["distance_from_route_km"],
+            p["cnpj"],
+        )
         for p in postos
     ]
     assert chaves == sorted(chaves)
